@@ -1,13 +1,13 @@
 # BlooDonor
 Emergency blood-donation coordination with Flutter and **Supabase only**: Auth, PostgreSQL/RLS, Realtime and Edge Functions. Firebase Cloud Messaging supplies push transport. **LifePulse — Crimson & Ivory** is the visual design system; the product remains BlooDonor.
 
-The local Convex prototype/database cache, Clerk setup and dependencies were removed at the owner's request. No hosted database was deleted or reset. Supabase integration remains active. See [architecture](docs/audit/architecture.md) and [integration report](docs/audit/cross-agent-integration.md).
+The local Convex prototype/database cache, Clerk setup and dependencies were removed at the owner's request. No hosted database was deleted or reset. Supabase integration remains active. See the [Supabase feature migration inventory](supabase/feature-migrations/README.md) and [LifePulse design system](docs/design/design-system.md).
 
 ## Local setup
 Tested with Flutter3.47.9, Dart3.13.7, Node26.13.0. npm development dependencies are pinned; no alternative database runtime is shipped with the app.
 1. For a connected build, pass `--dart-define=SUPABASE_URL=<project-url>` and `--dart-define=SUPABASE_PUBLISHABLE_KEY=<public-key>` to `flutter run` or `flutter build`. Legacy public `anon` JWTs are supported. `.env` is no longer an application asset. Supply only public values to client builds.
 2. Run flutter pub get.
-3. Use an explicitly selected disposable Supabase development database to validate 001–017 and both timestamped 19 November follow-ups in order (19 files). See docs/audit/migration-reconciliation-review.md. Do not reset or apply them to a hosted project without reviewed authorization.
+3. Use an explicitly selected disposable Supabase development database to validate 001–017 and both timestamped 19 November follow-ups in order (19 files). Do not reset or apply them to a hosted project without reviewed authorization.
 4. Run the app with `flutter run`. Without client configuration it opens the demo preview.
 5. Android push needs Firebase configuration. iOS requires APNs and signing. Browser push uses public Firebase build settings and user opt-in. [Platform and rollout requirements](supabase/feature-migrations/README.md)
 
@@ -31,8 +31,8 @@ npm run backend:test
 npm run backend:dbtest
 npm run backend:baseline
 ```
-Deno checks the Edge entrypoints, including the outbox worker. Node tests mock delivery. The `backend:dbtest` command uses disposable in-memory PGlite PostgreSQL for core SQL/RLS assertions, with stubs for unavailable Auth, Vault, HTTP, and extension behavior. [Verification boundaries](docs/audit/database-verification.md)
-backend:baseline generates modeled schema metadata and a migration hash manifest. It does not connect to Supabase or repair migration history; a separately captured read-only hosted export is needed for comparison. [Baseline workflow and limitations](docs/audit/schema-baseline-workflow.md).
+Deno checks the Edge entrypoints, including the outbox worker. Node tests mock delivery. The `backend:dbtest` command uses disposable in-memory PGlite PostgreSQL for core SQL/RLS assertions, with stubs for unavailable Auth, Vault, HTTP, and extension behavior. This does not certify hosted database behavior.
+`backend:baseline` generates modeled schema metadata and a migration hash manifest. It does not connect to Supabase or repair migration history; a separately captured read-only hosted export is needed for comparison.
 For real hosted comparisons, keep both the export and `--out` comparison directory private/outside Git: defaults/policy metadata can contain sensitive literals. Repo baseline outputs are local modeled data only.
 
 ## Integrated security contracts
@@ -45,9 +45,9 @@ This is not an instant global kill switch: secret/redeployment propagation can l
 Family SMS requires a consented emergency contact and configured provider. Certificate export requires the staged private Storage bucket and the matching Edge handler.
 
 ## Design and readiness
-[LifePulse system](docs/design/design-system.md), [screen coverage](docs/design/screen-coverage.md), [actual fixture previews](docs/design/previews), [test results](docs/audit/test-results.md), [production readiness](docs/audit/production-readiness.md).
+[LifePulse system](docs/design/design-system.md), [screen coverage](docs/design/screen-coverage.md), [actual fixture previews](docs/design/previews), and [the UI redesign report](docs/design/ui-redesign-report.md).
 
-The Appearance menu offers Light, Dark, and Use device setting. Light is the initial default, and the selected appearance is stored on the device. Live donor and hospital workspaces show connection status and refresh server reads on recovery. [Remaining release work](docs/audit/remaining-work.md)
+The Appearance menu offers Light, Dark, and Use device setting. Light is the initial default, and the selected appearance is stored on the device. Live donor and hospital workspaces show connection status and refresh server reads on recovery. Database, provider, and release readiness require separate environment verification.
 
 ## Native release configuration
 

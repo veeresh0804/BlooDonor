@@ -16,7 +16,7 @@ This is an explicitly labeled local demonstration, with small synthetic fixtures
 - test/demo_portal_test.dart:11 regression tests covering navigation at390/1440, every tool opening, request validation/state, referral consent/list integration, profile/preferences/session reset,320px text scale2 layouts.
 - test/lifepulse_visual_test.dart: four additional portal render scenarios.
 - docs/design/previews/donor-portal-{390,1440}.png and hospital-portal-{390,1440}.png: actual rendered synthetic previews.
-- README.md, docs/audit/test-results.md, docs/design/ui-redesign-report.md and this report: behavior and verification updates.
+- README.md, docs/design/ui-redesign-report.md and this report: behavior and verification updates. Internal audit evidence is maintained separately and is not part of the public project docs.
 
 ## Verification
 Flutter analysis: no issues. Complete Flutter suite:87/87 passed, including preserved auth/account/token/SOS regressions. Portal preview generation:4/4 passed with bundled fonts and icons. Mobile390 and desktop1440 donor/hospital previews were rendered and visually inspected; narrow320/text scale2 donor/hospital navigation is widget-tested. git diff --check passed. Chrome debug startup confirms temporary local login enabled and backend authentication skipped; localhost5173 responds200.
