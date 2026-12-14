@@ -6,6 +6,7 @@ class HospitalProfile {
   final String city;
   final double? lat;
   final double? lng;
+  final bool matchingLocationConfirmed;
   final bool verified;
   final DateTime? verifiedAt;
 
@@ -17,6 +18,7 @@ class HospitalProfile {
     this.city = 'Hyderabad',
     this.lat,
     this.lng,
+    this.matchingLocationConfirmed = false,
     this.verified = false,
     this.verifiedAt,
   });
@@ -30,6 +32,7 @@ class HospitalProfile {
       city: json['city'] ?? 'Hyderabad',
       lat: json['lat']?.toDouble(),
       lng: json['lng']?.toDouble(),
+      matchingLocationConfirmed: json['matching_location_confirmed'] == true,
       verified: json['verified'] ?? false,
       verifiedAt: json['verified_at'] != null
           ? DateTime.parse(json['verified_at'])
@@ -46,6 +49,7 @@ class HospitalProfile {
       'city': city,
       'lat': lat,
       'lng': lng,
+      'matching_location_confirmed': matchingLocationConfirmed,
       'verified': verified,
       'verified_at': verifiedAt?.toIso8601String(),
     };

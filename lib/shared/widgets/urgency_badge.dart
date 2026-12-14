@@ -9,11 +9,13 @@ class UrgencyBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = switch (urgency) {
+    final baseColor = switch (urgency) {
       Urgency.critical => AppColors.critical,
       Urgency.urgent => AppColors.urgent,
       Urgency.normal => AppColors.normal,
     };
+    final colors = Theme.of(context).colorScheme;
+    final color = AppStatusColors.foreground(colors, baseColor);
 
     final label = switch (urgency) {
       Urgency.critical => 'CRITICAL',

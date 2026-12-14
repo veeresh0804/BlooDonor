@@ -1,40 +1,86 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/errors/app_exception.dart';
+import '../../../core/utils/city_name.dart';
 import '../../../shared/models/enums.dart';
 import '../../../shared/models/donor_profile.dart';
 
 class DonorService {
-  final SupabaseClient _client = Supabase.instance.client;
+  late final SupabaseClient _client = Supabase.instance.client;
+
+  /// Latest active requests already matched to this donor. RLS authorizes both
+  /// response ownership and request visibility; this does not perform matching.
+  Future<List<Map<String, dynamic>>> getMatchedRequests(String donorId) async {
+    final rows = await _client
+        .from('donor_responses')
+        .select(
+          'status,blood_requests!inner(id,hospital_id,blood_group,rh_factor,units,units_fulfilled,urgency,status,city,lat,lng,created_at,hospitals(hospital_name))',
+        )
+        .eq('donor_id', donorId)
+        .inFilter('status', [
+          'notified',
+          'accepted',
+          'on_the_way',
+          'delayed',
+          'arrived',
+          'confirmed',
+          'cooldown_override',
+        ])
+        .inFilter('blood_requests.status', ['active', 'escalating'])
+        .order('created_at', ascending: false)
+        .limit(20);
+    return rows
+        .map(
+          (row) => <String, dynamic>{
+            ...Map<String, dynamic>.from(row['blood_requests'] as Map),
+            'response_status': row['status'],
+          },
+        )
+        .toList();
+  }
 
   /// Create or update donor profile
   Future<void> saveDonorProfile({
     required String userId,
     required BloodGroup bloodGroup,
     required RhFactor rhFactor,
+    required String city,
     required double lat,
     required double lng,
     int radiusKm = 10,
     String? emergencyContactName,
     String? emergencyContactPhone,
   }) async {
+    final normalizedCity = normalizeCityName(city);
+    if (normalizedCity == null) {
+      throw const ServerException('Enter a valid city name.');
+    }
     try {
-      await _client.from('donor_profiles').upsert({
-        'user_id': userId,
-        'blood_group': bloodGroup.name,
-        'rh_factor': rhFactor.name,
-        'city': 'Hyderabad',
-        'lat': lat,
-        'lng': lng,
-        'radius_km': radiusKm,
-        'availability': true,
-        'dnd_mode': false,
-        'cooldown_active': false,
-        'emergency_contact_name': emergencyContactName,
-        'emergency_contact_phone': emergencyContactPhone,
-        'points': 0,
-      });
-    } catch (e) {
-      throw ServerException('Failed to save donor profile: $e');
+      await _client
+          .from('donor_profiles')
+          .upsert(
+            {
+              'user_id': userId,
+              'blood_group': bloodGroup.name,
+              'rh_factor': rhFactor.name,
+              'city': normalizedCity,
+              'lat': lat,
+              'lng': lng,
+              'matching_location_confirmed': true,
+              'radius_km': radiusKm,
+              // Defaults apply on insert. Preserve availability, DND and
+              // server-maintained cooldown when an existing profile is edited.
+              'emergency_contact_name': emergencyContactName,
+              'emergency_contact_phone': emergencyContactPhone,
+              // NOTE: never write 'points' here — donor_profiles.points is a
+              // cached copy synced from donor_achievements by the database
+              // (see 009_security_hardening.sql). Sending 0 reset it on save.
+            },
+            onConflict: 'user_id', // requires UNIQUE(user_id), added in 009
+          )
+          .select('id')
+          .single();
+    } catch (_) {
+      throw const ServerException('Could not save your donor profile.');
     }
   }
 
@@ -49,8 +95,8 @@ class DonorService {
 
       if (response == null) return null;
       return DonorProfile.fromJson(response);
-    } catch (e) {
-      throw ServerException('Failed to get donor profile: $e');
+    } catch (_) {
+      throw const ServerException('Could not load your donor profile.');
     }
   }
 
@@ -60,9 +106,11 @@ class DonorService {
       await _client
           .from('donor_profiles')
           .update({'availability': available})
-          .eq('id', profileId);
-    } catch (e) {
-      throw ServerException('Failed to update availability: $e');
+          .eq('id', profileId)
+          .select('id')
+          .single();
+    } catch (_) {
+      throw const ServerException('Could not update your availability.');
     }
   }
 
@@ -72,9 +120,11 @@ class DonorService {
       await _client
           .from('donor_profiles')
           .update({'dnd_mode': dnd})
-          .eq('id', profileId);
-    } catch (e) {
-      throw ServerException('Failed to update DND mode: $e');
+          .eq('id', profileId)
+          .select('id')
+          .single();
+    } catch (_) {
+      throw const ServerException('Could not update Do Not Disturb.');
     }
   }
 
@@ -83,10 +133,12 @@ class DonorService {
     try {
       await _client
           .from('donor_profiles')
-          .update({'lat': lat, 'lng': lng})
-          .eq('id', profileId);
-    } catch (e) {
-      throw ServerException('Failed to update location: $e');
+          .update({'lat': lat, 'lng': lng, 'matching_location_confirmed': true})
+          .eq('id', profileId)
+          .select('id')
+          .single();
+    } catch (_) {
+      throw const ServerException('Could not update your location.');
     }
   }
 
@@ -96,9 +148,11 @@ class DonorService {
       await _client
           .from('donor_profiles')
           .update({'radius_km': radiusKm})
-          .eq('id', profileId);
-    } catch (e) {
-      throw ServerException('Failed to update radius: $e');
+          .eq('id', profileId)
+          .select('id')
+          .single();
+    } catch (_) {
+      throw const ServerException('Could not update your search radius.');
     }
   }
 }

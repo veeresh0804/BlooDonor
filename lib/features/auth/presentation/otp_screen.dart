@@ -1,6 +1,7 @@
+import '../../../shared/widgets/lifepulse.dart';
+import 'auth_surface.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../../../config/theme/app_theme.dart';
 import '../../../shared/widgets/loading_overlay.dart';
 import '../logic/auth_provider.dart';
 
@@ -30,104 +31,101 @@ class _OtpScreenState extends State<OtpScreen> {
     final success = await authProvider.verifyOtp(_otpController.text.trim());
 
     if (success && mounted) {
-      // Check if user has a profile
-      final role = await authProvider.getUserRole();
-      if (mounted) {
-        if (role != null) {
-          // Existing user — AuthGate will handle routing
-          Navigator.of(context).popUntil((route) => route.isFirst);
-        } else {
-          // New user — needs to complete registration
-          Navigator.of(context).popUntil((route) => route.isFirst);
-        }
-      }
+      // AuthGate decides what to show next: the role's home, or the
+      // "finish setting up" screen if this account has no profile yet.
+      Navigator.of(context).popUntil((route) => route.isFirst);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final authProvider = context.watch<AuthProvider>();
-
+    final auth = context.watch<AuthProvider>();
     return LoadingOverlay(
-      isLoading: authProvider.isLoading,
-      child: Scaffold(
-        appBar: AppBar(title: const Text('Verify OTP')),
-        body: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: Form(
-            key: _formKey,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const SizedBox(height: 32),
-
-                Text(
-                  'Enter the 6-digit code sent to',
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodyLarge,
+      isLoading: auth.isLoading,
+      child: AuthSurface(
+        back: true,
+        eyebrow: 'One small step',
+        title: 'Let’s make it you.',
+        description:
+            'Verify your phone to continue to your donation community.',
+        child: Form(
+          key: _formKey,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Icon(
+                Icons.mark_email_read_outlined,
+                size: 40,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              const SizedBox(height: 20),
+              Text(
+                'Check your messages',
+                style: Theme.of(context).textTheme.headlineSmall,
+              ),
+              const SizedBox(height: 12),
+              const Text('Enter the 6-digit code sent to'),
+              const SizedBox(height: 4),
+              Text(
+                widget.phone,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 28),
+              TextFormField(
+                controller: _otpController,
+                keyboardType: TextInputType.number,
+                autofillHints: const [AutofillHints.oneTimeCode],
+                textInputAction: TextInputAction.done,
+                onFieldSubmitted: (_) {
+                  if (!auth.isLoading) _verifyOtp();
+                },
+                textAlign: TextAlign.center,
+                maxLength: 6,
+                style: const TextStyle(
+                  fontSize: 24,
+                  letterSpacing: 8,
+                  fontWeight: FontWeight.w700,
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  widget.phone,
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.primary,
-                  ),
+                decoration: const InputDecoration(
+                  labelText: 'Verification code',
+                  hintText: '000000',
+                  counterText: '',
                 ),
-                const SizedBox(height: 32),
-
-                TextFormField(
-                  controller: _otpController,
-                  keyboardType: TextInputType.number,
-                  textAlign: TextAlign.center,
-                  maxLength: 6,
-                  style: const TextStyle(
-                    fontSize: 24,
-                    letterSpacing: 12,
-                    fontWeight: FontWeight.bold,
-                  ),
-                  decoration: InputDecoration(
-                    hintText: '------',
-                    counterText: '',
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                  validator: (value) {
-                    if (value == null || value.isEmpty) return 'Enter OTP';
-                    if (value.length != 6) return 'OTP must be 6 digits';
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 8),
-
-                if (authProvider.error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Text(
-                      authProvider.error!,
-                      style: const TextStyle(color: AppColors.critical),
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
-
-                const SizedBox(height: 16),
-
-                ElevatedButton(
-                  onPressed: authProvider.isLoading ? null : _verifyOtp,
-                  child: const Text('Verify'),
-                ),
-                const SizedBox(height: 16),
-
-                TextButton(
-                  onPressed: authProvider.isLoading
-                      ? null
-                      : () => authProvider.sendOtp(widget.phone),
-                  child: const Text('Resend OTP'),
-                ),
-              ],
-            ),
+                validator: (v) => v == null || v.isEmpty
+                    ? 'Enter OTP'
+                    : !RegExp(r'^[0-9]{6}$').hasMatch(v)
+                    ? 'OTP must be 6 digits'
+                    : null,
+              ),
+              AuthError(auth.error),
+              const SizedBox(height: 20),
+              LpButton(
+                label: 'Verify',
+                loading: auth.isLoading,
+                onPressed: _verifyOtp,
+                icon: Icons.arrow_forward,
+              ),
+              const SizedBox(height: 12),
+              TextButton(
+                onPressed: auth.isLoading
+                    ? null
+                    : () async {
+                        final ok = await auth.sendOtp(widget.phone);
+                        if (ok && context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('A new code has been sent'),
+                            ),
+                          );
+                        }
+                      },
+                child: const Text('Resend OTP'),
+              ),
+              const Text(
+                'Wrong number? Go back to change it.',
+                textAlign: TextAlign.center,
+              ),
+            ],
           ),
         ),
       ),

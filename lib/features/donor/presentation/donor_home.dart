@@ -2,13 +2,28 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../config/theme/app_theme.dart';
+import '../../../shared/widgets/appearance_action.dart';
+import '../../../shared/widgets/lifepulse.dart';
+import '../../../shared/widgets/live_workspace_connection.dart';
 import '../../auth/logic/auth_provider.dart';
+import '../../auth/logic/demo_provider.dart';
+import '../../auth/presentation/demo_portal.dart';
+import '../../notifications/presentation/notification_settings_screen.dart';
+import '../../ngo/presentation/donor_community_screen.dart';
+import '../../emergency_contact/presentation/emergency_contact_consent_screen.dart';
+import '../../organization_review/presentation/organization_review_queue.dart';
 import '../logic/donor_provider.dart';
 import '../data/donor_achievements_service.dart';
 import 'donor_profile_setup.dart';
+import '../data/donor_service.dart';
+import '../../../shared/models/blood_request.dart';
+import '../../../shared/widgets/request_card.dart';
+import 'emergency_card_screen.dart';
+import 'donor_records_screen.dart';
 
 class DonorHome extends StatefulWidget {
-  const DonorHome({super.key});
+  const DonorHome({super.key, this.loadMatches});
+  final Future<List<Map<String, dynamic>>> Function(String)? loadMatches;
 
   @override
   State<DonorHome> createState() => _DonorHomeState();
@@ -24,6 +39,7 @@ class _DonorHomeState extends State<DonorHome> {
   }
 
   void _loadProfile() {
+    if (context.read<DemoProvider>().isDemoMode) return;
     try {
       final userId = Supabase.instance.client.auth.currentUser?.id;
       if (userId != null) {
@@ -34,10 +50,48 @@ class _DonorHomeState extends State<DonorHome> {
     }
   }
 
+  Future<void> _refreshMissingProfile(String userId) async {
+    if (!mounted) return;
+    final provider = context.read<DonorProvider>();
+    if (!provider.hasProfile && !provider.isLoading) {
+      await provider.loadProfile(userId);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<DonorProvider>();
 
+    final demo = context.watch<DemoProvider>().isDemoMode;
+    if (demo) return const DemoPortal(hospital: false);
+    if (provider.isLoading && !provider.hasProfile) {
+      return const Scaffold(
+        body: LifePulsePage(
+          child: Column(
+            children: [
+              LpSkeleton(height: 180),
+              SizedBox(height: 24),
+              LpSkeleton(),
+            ],
+          ),
+        ),
+      );
+    }
+    if (provider.error != null && !provider.hasProfile) {
+      return Scaffold(
+        body: LiveWorkspaceConnection(
+          onRefresh: _refreshMissingProfile,
+          child: LifePulsePage(
+            child: LpEmptyState(
+              icon: Icons.cloud_off_outlined,
+              title: 'Your profile is taking a moment',
+              message: 'Check your connection and try again.',
+              onRetry: _loadProfile,
+            ),
+          ),
+        ),
+      );
+    }
     if (!provider.hasProfile && !provider.isLoading) {
       return const DonorProfileSetup();
     }
@@ -46,250 +100,254 @@ class _DonorHomeState extends State<DonorHome> {
       appBar: AppBar(
         title: const Text('BlooDonor'),
         actions: [
+          const AppearanceAction(),
+          const OrganizationReviewerAction(),
           IconButton(
+            tooltip: 'Notification settings',
+            icon: const Icon(Icons.notifications_outlined),
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => const NotificationSettingsScreen(),
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Sign out',
             icon: const Icon(Icons.logout),
             onPressed: () => context.read<AuthProvider>().signOut(),
           ),
         ],
       ),
-      body: [_HeroWallTab(provider: provider), _HistoryTab(donorId: provider.profile?.id), _ProfileTab(provider: provider)][_currentIndex],
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _currentIndex,
-        onDestinationSelected: (index) => setState(() => _currentIndex = index),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.favorite_outline),
-            selectedIcon: Icon(Icons.favorite),
-            label: 'Hero Wall',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.history_outlined),
-            selectedIcon: Icon(Icons.history),
-            label: 'History',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.person_outline),
-            selectedIcon: Icon(Icons.person),
-            label: 'Profile',
-          ),
-        ],
+      body: LiveWorkspaceConnection(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final content = Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1000),
+                child: [
+                  _HeroWallTab(
+                    provider: provider,
+                    loadMatches: widget.loadMatches,
+                  ),
+                  _HistoryTab(
+                    key: ValueKey(provider.profile?.id),
+                    donorId: provider.profile?.id,
+                  ),
+                  _ProfileTab(provider: provider),
+                ][_currentIndex],
+              ),
+            );
+            if (constraints.maxWidth < 900) return content;
+            return Row(
+              children: [
+                NavigationRail(
+                  selectedIndex: _currentIndex,
+                  onDestinationSelected: (index) =>
+                      setState(() => _currentIndex = index),
+                  labelType: NavigationRailLabelType.all,
+                  destinations: const [
+                    NavigationRailDestination(
+                      icon: Icon(Icons.favorite_outline),
+                      label: Text('Overview'),
+                    ),
+                    NavigationRailDestination(
+                      icon: Icon(Icons.history),
+                      label: Text('History'),
+                    ),
+                    NavigationRailDestination(
+                      icon: Icon(Icons.person_outline),
+                      label: Text('Profile'),
+                    ),
+                  ],
+                ),
+                const VerticalDivider(width: 1),
+                Expanded(child: content),
+              ],
+            );
+          },
+        ),
       ),
+      bottomNavigationBar: MediaQuery.sizeOf(context).width >= 900
+          ? null
+          : NavigationBar(
+              selectedIndex: _currentIndex,
+              onDestinationSelected: (index) =>
+                  setState(() => _currentIndex = index),
+              destinations: const [
+                NavigationDestination(
+                  icon: Icon(Icons.favorite_outline),
+                  selectedIcon: Icon(Icons.favorite),
+                  label: 'Overview',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.history_outlined),
+                  selectedIcon: Icon(Icons.history),
+                  label: 'History',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.person_outline),
+                  selectedIcon: Icon(Icons.person),
+                  label: 'Profile',
+                ),
+              ],
+            ),
     );
   }
 }
 
 class _HeroWallTab extends StatelessWidget {
   final DonorProvider provider;
-
-  const _HeroWallTab({required this.provider});
-
+  final Future<List<Map<String, dynamic>>> Function(String)? loadMatches;
+  const _HeroWallTab({required this.provider, this.loadMatches});
   @override
   Widget build(BuildContext context) {
     final profile = provider.profile;
-    if (profile == null) {
-      return const Center(child: CircularProgressIndicator());
-    }
-
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(24),
+    if (profile == null) return const LpSkeleton();
+    final cooldownEnd = profile.cooldownEndDate;
+    final hasCooldownRecord = cooldownEnd != null || profile.cooldownActive;
+    return LifePulsePage(
+      maxWidth: 1000,
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Status card
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [AppColors.primary, AppColors.primaryDark],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
+          const LpHeader(
+            eyebrow: 'YOUR DONOR SPACE',
+            title: 'A little of you.\nA world of possibility.',
+            subtitle: 'Stay connected. Give when it is right for you.',
+          ),
+          const SizedBox(height: 28),
+          LpEntrance(
+            child: Container(
+              padding: const EdgeInsets.all(28),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [AppColors.primaryDark, AppColors.primary],
+                ),
+                borderRadius: BorderRadius.circular(24),
               ),
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Column(
-              children: [
-                // Blood group badge
-                Container(
-                  width: 80,
-                  height: 80,
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.2),
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Colors.white, width: 3),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'YOUR BLOOD GROUP',
+                    style: TextStyle(color: Colors.white70, letterSpacing: 2),
                   ),
-                  child: Center(
-                    child: Text(
-                      profile.bloodGroupLabel,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 24,
-                      ),
+                  const SizedBox(height: 12),
+                  Text(
+                    profile.bloodGroupLabel,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 64,
+                      height: 1,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
-                ),
-                const SizedBox(height: 16),
-
-                // Lives saved
-                const Text(
-                  'Lives Saved',
-                  style: TextStyle(color: Colors.white70, fontSize: 14),
-                ),
-                const SizedBox(height: 4),
-                const Text(
-                  '0',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 48,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'You have helped 0 people',
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.8),
-                    fontSize: 16,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 24),
-
-          // Eligibility status
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: profile.cooldownActive
-                  ? AppColors.cooldown.withValues(alpha: 0.1)
-                  : AppColors.eligible.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: profile.cooldownActive
-                    ? AppColors.cooldown
-                    : AppColors.eligible,
-              ),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  profile.cooldownActive
-                      ? Icons.timer_outlined
-                      : Icons.check_circle_outline,
-                  color: profile.cooldownActive
-                      ? AppColors.cooldown
-                      : AppColors.eligible,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  const SizedBox(height: 24),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 12,
                     children: [
-                      Text(
-                        profile.cooldownActive
-                            ? 'Cooling Down'
-                            : 'Ready to Save a Life',
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          color: profile.cooldownActive
-                              ? AppColors.cooldown
-                              : AppColors.eligible,
+                      Chip(
+                        avatar: const Icon(
+                          Icons.location_on_outlined,
+                          size: 18,
+                        ),
+                        label: Text(profile.city),
+                      ),
+                      Chip(
+                        label: Text(
+                          profile.matchingLocationConfirmed
+                              ? '${profile.radiusKm} km alert radius'
+                              : 'Matching location needed',
                         ),
                       ),
-                      if (profile.cooldownActive &&
-                          profile.cooldownDaysRemaining != null)
-                        Text(
-                          'Eligible again in ${profile.cooldownDaysRemaining} days',
-                          style: TextStyle(
-                            color: AppColors.textSecondary,
-                            fontSize: 13,
-                          ),
-                        ),
                     ],
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 24),
-
-          // Quick stats
-          Row(
-            children: [
-              Expanded(
-                child: _StatCard(
-                  icon: Icons.bloodtype,
-                  label: 'Blood Group',
-                  value: profile.bloodGroupLabel,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _StatCard(
-                  icon: Icons.star,
-                  label: 'Points',
-                  value: '${profile.points}',
-                ),
-              ),
-            ],
-          ),
+          const LpSection(title: 'Your next step'),
           const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: _StatCard(
-                  icon: Icons.location_on,
-                  label: 'Radius',
-                  value: '${profile.radiusKm} km',
+          LpCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                LpStatus(
+                  label: hasCooldownRecord
+                      ? 'Recovery record'
+                      : 'Your availability',
+                  icon: hasCooldownRecord
+                      ? Icons.hourglass_top
+                      : Icons.favorite_outline,
                 ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _StatCard(
-                  icon: profile.availability
-                      ? Icons.check_circle
-                      : Icons.cancel,
-                  label: 'Status',
-                  value: profile.availability ? 'Available' : 'Unavailable',
+                const SizedBox(height: 16),
+                Text(
+                  hasCooldownRecord
+                      ? 'The server checks your cooldown when matching requests. Your hospital confirms donation eligibility.'
+                      : 'Availability helps matching. It does not replace screening by the hospital.',
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 24),
-
-          // Today's heroes placeholder
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(12),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.05),
-                  blurRadius: 10,
-                  offset: const Offset(0, 2),
+                if (cooldownEnd != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Text(
+                      'Recorded cooldown end: ${MaterialLocalizations.of(context).formatMediumDate(cooldownEnd)}',
+                    ),
+                  ),
+                const Divider(height: 32),
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Available for requests'),
+                  subtitle: Text(
+                    profile.dndMode
+                        ? 'Do Not Disturb is also enabled'
+                        : 'You control when you can help',
+                  ),
+                  value: profile.availability,
+                  onChanged: (_) async {
+                    try {
+                      await provider.toggleAvailability();
+                    } catch (_) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'Could not update availability. Please retry.',
+                            ),
+                          ),
+                        );
+                      }
+                    }
+                  },
                 ),
               ],
             ),
+          ),
+          const SizedBox(height: 20),
+          LpMetric(
+            value: '${profile.points}',
+            label: 'Recognition points on your profile',
+            icon: Icons.auto_awesome_outlined,
+          ),
+          const SizedBox(height: 24),
+          _MatchedRequests(
+            key: ValueKey(profile.id),
+            donorId: profile.id,
+            loadMatches: loadMatches,
+          ),
+          const SizedBox(height: 24),
+          const LpCard(
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Icon(
-                  Icons.emoji_events,
-                  size: 48,
-                  color: AppColors.urgent,
-                ),
-                const SizedBox(height: 12),
-                const Text(
-                  "Today's Heroes",
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 8),
                 Text(
-                  'Be the first hero today!',
-                  style: TextStyle(color: AppColors.textSecondary),
+                  'Every donation starts with care.',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                SizedBox(height: 8),
+                Text(
+                  'Your health comes first. Review requests carefully and follow the hospital team’s guidance.',
                 ),
               ],
             ),
@@ -300,54 +358,108 @@ class _HeroWallTab extends StatelessWidget {
   }
 }
 
-class _StatCard extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final String value;
+class _MatchedRequests extends StatefulWidget {
+  const _MatchedRequests({super.key, required this.donorId, this.loadMatches});
+  final String donorId;
+  final Future<List<Map<String, dynamic>>> Function(String)? loadMatches;
+  @override
+  State<_MatchedRequests> createState() => _MatchedRequestsState();
+}
 
-  const _StatCard({
-    required this.icon,
-    required this.label,
-    required this.value,
-  });
+class _MatchedRequestsState extends State<_MatchedRequests> {
+  late Future<List<Map<String, dynamic>>> _future;
+  int? _refreshRevision;
 
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Column(
-        children: [
-          Icon(icon, color: AppColors.primary, size: 28),
-          const SizedBox(height: 8),
-          Text(
-            value,
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-          ),
-          Text(
-            label,
-            style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
-          ),
-        ],
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final revision = LiveWorkspaceConnection.refreshRevisionOf(context);
+    if (_refreshRevision != revision) {
+      _refreshRevision = revision;
+      _load();
+    }
+  }
+
+  void _load() {
+    _future = Future.sync(
+      () => (widget.loadMatches ?? DonorService().getMatchedRequests)(
+        widget.donorId,
       ),
     );
   }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const LpSection(
+        title: 'Requests matched to you',
+        subtitle: 'Latest 20 active matches. Refresh to check for updates.',
+      ),
+      Align(
+        alignment: Alignment.centerRight,
+        child: TextButton.icon(
+          onPressed: () => setState(_load),
+          icon: const Icon(Icons.refresh),
+          label: const Text('Refresh requests'),
+        ),
+      ),
+      FutureBuilder<List<Map<String, dynamic>>>(
+        future: _future,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const LpSkeleton();
+          }
+          if (snapshot.hasError) {
+            return LpEmptyState(
+              icon: Icons.cloud_off_outlined,
+              title: 'Requests could not load',
+              message: 'Check your connection and try again.',
+              onRetry: () => setState(_load),
+            );
+          }
+          final rows = snapshot.data ?? [];
+          if (rows.isEmpty) {
+            return const LpCard(
+              child: LpEmptyState(
+                icon: Icons.favorite_border,
+                title: 'No active matches right now',
+                message:
+                    'Keep your availability up to date. Matched hospital requests will appear here.',
+              ),
+            );
+          }
+          return Column(
+            children: rows.map((row) {
+              final request = BloodRequest.fromJson(row);
+              final hospital = row['hospitals'] as Map?;
+              return RequestCard(
+                request: request,
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => EmergencyCardScreen(
+                      request: request,
+                      hospitalName:
+                          hospital?['hospital_name'] as String? ??
+                          'Requesting hospital',
+                      distanceKm: -1,
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          );
+        },
+      ),
+    ],
+  );
 }
 
 class _HistoryTab extends StatefulWidget {
   final String? donorId;
 
-  const _HistoryTab({this.donorId});
+  const _HistoryTab({super.key, this.donorId});
 
   @override
   State<_HistoryTab> createState() => _HistoryTabState();
@@ -359,15 +471,26 @@ class _HistoryTabState extends State<_HistoryTab> {
   List<Map<String, dynamic>> _todaysHeroes = [];
   Map<String, dynamic>? _achievements;
   bool _isLoading = true;
+  bool _failed = false;
+  int? _refreshRevision;
+  int _loadGeneration = 0;
 
   @override
-  void initState() {
-    super.initState();
-    _loadData();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final revision = LiveWorkspaceConnection.refreshRevisionOf(context);
+    if (_refreshRevision != revision) {
+      _refreshRevision = revision;
+      _loadData();
+    }
   }
 
   void _loadData() async {
-    setState(() => _isLoading = true);
+    final generation = ++_loadGeneration;
+    setState(() {
+      _isLoading = true;
+      _failed = false;
+    });
     try {
       if (widget.donorId != null) {
         final results = await Future.wait([
@@ -375,32 +498,67 @@ class _HistoryTabState extends State<_HistoryTab> {
           _service.getTodaysHeroes(),
           _service.getAchievements(widget.donorId!),
         ]);
+        if (!mounted || generation != _loadGeneration) return;
         _history = results[0] as List<Map<String, dynamic>>;
         _todaysHeroes = results[1] as List<Map<String, dynamic>>;
         _achievements = results[2] as Map<String, dynamic>?;
       }
-    } catch (_) {}
-    if (mounted) setState(() => _isLoading = false);
+    } catch (_) {
+      if (!mounted || generation != _loadGeneration) return;
+      _failed = true;
+    }
+    if (mounted && generation == _loadGeneration) {
+      setState(() => _isLoading = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     if (_isLoading) {
       return const Center(child: CircularProgressIndicator());
     }
 
-    return SingleChildScrollView(
+    if (_failed) {
+      return LpEmptyState(
+        icon: Icons.cloud_off_outlined,
+        title: 'History could not load',
+        message: 'Your donation records are safe. Please retry.',
+        onRetry: _loadData,
+      );
+    }
+    return LifePulsePage(
+      maxWidth: 1000,
       padding: const EdgeInsets.all(24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (widget.donorId case final donorId?) ...[
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              children: [
+                for (final kind in DonorRecordKind.values)
+                  OutlinedButton.icon(
+                    icon: Icon(kind.icon),
+                    label: Text(kind.title),
+                    onPressed: () => Navigator.of(context).push<void>(
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            DonorRecordsScreen(donorId: donorId, kind: kind),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 20),
+          ],
           // Badges section
           Text(
             'Your Badges',
-            style: Theme.of(context)
-                .textTheme
-                .titleMedium
-                ?.copyWith(fontWeight: FontWeight.bold),
+            style: Theme.of(
+              context,
+            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 12),
           _BadgesGrid(achievements: _achievements),
@@ -409,10 +567,9 @@ class _HistoryTabState extends State<_HistoryTab> {
           // Today's Heroes
           Text(
             "Today's Heroes",
-            style: Theme.of(context)
-                .textTheme
-                .titleMedium
-                ?.copyWith(fontWeight: FontWeight.bold),
+            style: Theme.of(
+              context,
+            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 12),
           if (_todaysHeroes.isEmpty)
@@ -420,16 +577,20 @@ class _HistoryTabState extends State<_HistoryTab> {
               width: double.infinity,
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: Theme.of(context).colorScheme.surface,
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Column(
                 children: [
-                  const Icon(Icons.emoji_events, size: 40, color: AppColors.urgent),
+                  const Icon(
+                    Icons.emoji_events,
+                    size: 40,
+                    color: AppColors.urgent,
+                  ),
                   const SizedBox(height: 8),
                   Text(
-                    'Be the first hero today!',
-                    style: TextStyle(color: AppColors.textSecondary),
+                    'No recognition records to show yet',
+                    style: TextStyle(color: scheme.onSurfaceVariant),
                   ),
                 ],
               ),
@@ -442,13 +603,15 @@ class _HistoryTabState extends State<_HistoryTab> {
                   margin: const EdgeInsets.only(bottom: 8),
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: Theme.of(context).colorScheme.surface,
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Row(
                     children: [
                       CircleAvatar(
-                        backgroundColor: AppColors.urgent.withValues(alpha: 0.15),
+                        backgroundColor: AppColors.urgent.withValues(
+                          alpha: 0.15,
+                        ),
                         child: Text(
                           '${i + 1}',
                           style: const TextStyle(
@@ -464,7 +627,11 @@ class _HistoryTabState extends State<_HistoryTab> {
                           style: TextStyle(fontWeight: FontWeight.w600),
                         ),
                       ),
-                      const Icon(Icons.volunteer_activism, color: AppColors.critical, size: 20),
+                      const Icon(
+                        Icons.volunteer_activism,
+                        color: AppColors.critical,
+                        size: 20,
+                      ),
                     ],
                   ),
                 );
@@ -475,10 +642,9 @@ class _HistoryTabState extends State<_HistoryTab> {
           // Donation history
           Text(
             'Donation History',
-            style: Theme.of(context)
-                .textTheme
-                .titleMedium
-                ?.copyWith(fontWeight: FontWeight.bold),
+            style: Theme.of(
+              context,
+            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 12),
           if (_history.isEmpty)
@@ -486,26 +652,28 @@ class _HistoryTabState extends State<_HistoryTab> {
               width: double.infinity,
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: Theme.of(context).colorScheme.surface,
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Column(
                 children: [
-                  const Icon(Icons.history, size: 40, color: AppColors.textSecondary),
+                  Icon(Icons.history, size: 40, color: scheme.onSurfaceVariant),
                   const SizedBox(height: 8),
                   Text(
                     'Your donation history will appear here.',
-                    style: TextStyle(color: AppColors.textSecondary),
+                    style: TextStyle(color: scheme.onSurfaceVariant),
                   ),
                 ],
               ),
             )
           else
             ..._history.map((donation) {
-              final request = donation['blood_requests'] as Map<String, dynamic>?;
+              final request =
+                  donation['blood_requests'] as Map<String, dynamic>?;
               final bloodGroup = request?['blood_group'] ?? '';
               final rhFactor = request?['rh_factor'] ?? '';
-              final label = '${bloodGroup.toString().toUpperCase()}${rhFactor == 'positive' ? '+' : '-'}';
+              final label =
+                  '${bloodGroup.toString().toUpperCase()}${rhFactor == 'positive' ? '+' : '-'}';
               final date = donation['accepted_at'] != null
                   ? DateTime.tryParse(donation['accepted_at'])
                   : null;
@@ -517,9 +685,11 @@ class _HistoryTabState extends State<_HistoryTab> {
                 margin: const EdgeInsets.only(bottom: 8),
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: Theme.of(context).colorScheme.surface,
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: AppColors.eligible.withValues(alpha: 0.2)),
+                  border: Border.all(
+                    color: AppColors.eligible.withValues(alpha: 0.2),
+                  ),
                 ),
                 child: Row(
                   children: [
@@ -539,8 +709,17 @@ class _HistoryTabState extends State<_HistoryTab> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(label, style: const TextStyle(fontWeight: FontWeight.bold)),
-                          Text(dateStr, style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+                          Text(
+                            label,
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          Text(
+                            dateStr,
+                            style: TextStyle(
+                              color: scheme.onSurfaceVariant,
+                              fontSize: 13,
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -562,6 +741,9 @@ class _BadgesGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final caution = AppStatusColors.foreground(scheme, AppColors.urgent);
+    final success = AppStatusColors.foreground(scheme, AppColors.eligible);
     final livesSaved = achievements?['lives_saved'] ?? 0;
 
     final badges = [
@@ -603,13 +785,16 @@ class _BadgesGrid extends StatelessWidget {
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
             color: badge.unlocked
-                ? AppColors.urgent.withValues(alpha: 0.08)
-                : Colors.white,
+                ? Color.alphaBlend(
+                    caution.withValues(alpha: .08),
+                    scheme.surface,
+                  )
+                : scheme.surface,
             borderRadius: BorderRadius.circular(12),
             border: Border.all(
               color: badge.unlocked
-                  ? AppColors.urgent.withValues(alpha: 0.3)
-                  : Colors.grey.shade200,
+                  ? caution.withValues(alpha: 0.3)
+                  : scheme.outlineVariant,
             ),
           ),
           child: Column(
@@ -618,9 +803,7 @@ class _BadgesGrid extends StatelessWidget {
               Icon(
                 badge.icon,
                 size: 32,
-                color: badge.unlocked
-                    ? AppColors.urgent
-                    : AppColors.textSecondary.withValues(alpha: 0.4),
+                color: badge.unlocked ? caution : scheme.onSurfaceVariant,
               ),
               const SizedBox(height: 8),
               Text(
@@ -629,17 +812,15 @@ class _BadgesGrid extends StatelessWidget {
                   fontWeight: FontWeight.bold,
                   fontSize: 13,
                   color: badge.unlocked
-                      ? AppColors.textPrimary
-                      : AppColors.textSecondary,
+                      ? scheme.onSurface
+                      : scheme.onSurfaceVariant,
                 ),
               ),
               Text(
                 badge.unlocked ? '✅ Unlocked' : badge.requirement,
                 style: TextStyle(
                   fontSize: 11,
-                  color: badge.unlocked
-                      ? AppColors.eligible
-                      : AppColors.textSecondary,
+                  color: badge.unlocked ? success : scheme.onSurfaceVariant,
                 ),
               ),
             ],
@@ -674,7 +855,8 @@ class _ProfileTab extends StatelessWidget {
     final profile = provider.profile;
     if (profile == null) return const SizedBox.shrink();
 
-    return SingleChildScrollView(
+    return LifePulsePage(
+      maxWidth: 1000,
       padding: const EdgeInsets.all(24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -682,20 +864,21 @@ class _ProfileTab extends StatelessWidget {
           // Availability toggle
           _ToggleCard(
             title: 'Available for Donations',
-            subtitle: 'You will receive emergency alerts',
+            subtitle: 'Allow emergency requests to match with you',
             icon: Icons.notifications_active,
             value: profile.availability,
-            onChanged: (_) => provider.toggleAvailability(),
+            onChanged: (_) =>
+                _savePreference(context, provider.toggleAvailability),
           ),
           const SizedBox(height: 12),
 
           // DND toggle
           _ToggleCard(
             title: 'Do Not Disturb',
-            subtitle: 'Temporarily pause all notifications',
+            subtitle: 'Pause new matches while enabled',
             icon: Icons.do_not_disturb_on,
             value: profile.dndMode,
-            onChanged: (_) => provider.toggleDndMode(),
+            onChanged: (_) => _savePreference(context, provider.toggleDndMode),
           ),
           const SizedBox(height: 24),
 
@@ -719,8 +902,34 @@ class _ProfileTab extends StatelessWidget {
           ),
           _InfoTile(
             icon: Icons.radar,
-            label: 'Alert Radius',
+            label: 'Saved radius preference',
             value: '${profile.radiusKm} km',
+          ),
+          _InfoTile(
+            icon: Icons.place_outlined,
+            label: 'Matching location',
+            value: profile.matchingLocationConfirmed
+                ? 'Saved'
+                : 'Needs your location',
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.edit_location_alt_outlined),
+            label: const Text('Edit location and alert radius'),
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => DonorProfileSetup(initialProfile: profile),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          LpButton(
+            label: 'Community organizations',
+            icon: Icons.groups_outlined,
+            secondary: true,
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(builder: (_) => const DonorCommunityScreen()),
+            ),
           ),
           if (profile.emergencyContactName != null) ...[
             const SizedBox(height: 16),
@@ -742,7 +951,34 @@ class _ProfileTab extends StatelessWidget {
               value: profile.emergencyContactPhone ?? 'Not set',
             ),
           ],
+          const SizedBox(height: 12),
+          LpButton(
+            label: 'Emergency contact permissions',
+            icon: Icons.contact_phone_outlined,
+            secondary: true,
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => const EmergencyContactConsentScreen(),
+              ),
+            ),
+          ),
         ],
+      ),
+    );
+  }
+}
+
+Future<void> _savePreference(
+  BuildContext context,
+  Future<void> Function() save,
+) async {
+  try {
+    await save();
+  } catch (_) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Could not save your preference. Try again.'),
       ),
     );
   }
@@ -765,10 +1001,11 @@ class _ToggleCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: Theme.of(context).colorScheme.surface,
         borderRadius: BorderRadius.circular(12),
         boxShadow: [
           BoxShadow(
@@ -782,7 +1019,9 @@ class _ToggleCard extends StatelessWidget {
         children: [
           Icon(
             icon,
-            color: value ? AppColors.eligible : AppColors.textSecondary,
+            color: value
+                ? AppStatusColors.foreground(scheme, AppColors.eligible)
+                : scheme.onSurfaceVariant,
           ),
           const SizedBox(width: 16),
           Expanded(
@@ -799,17 +1038,16 @@ class _ToggleCard extends StatelessWidget {
                 Text(
                   subtitle,
                   style: TextStyle(
-                    color: AppColors.textSecondary,
+                    color: scheme.onSurfaceVariant,
                     fontSize: 13,
                   ),
                 ),
               ],
             ),
           ),
-          Switch(
-            value: value,
-            onChanged: onChanged,
-            activeThumbColor: AppColors.eligible,
+          Semantics(
+            label: title,
+            child: Switch(value: value, onChanged: onChanged),
           ),
         ],
       ),
@@ -830,15 +1068,27 @@ class _InfoTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
         children: [
-          Icon(icon, size: 20, color: AppColors.textSecondary),
+          Icon(icon, size: 20, color: scheme.onSurfaceVariant),
           const SizedBox(width: 12),
-          Text(label, style: TextStyle(color: AppColors.textSecondary)),
-          const Spacer(),
-          Text(value, style: const TextStyle(fontWeight: FontWeight.w600)),
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(color: scheme.onSurfaceVariant),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.end,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ),
         ],
       ),
     );

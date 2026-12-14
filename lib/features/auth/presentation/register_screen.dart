@@ -1,8 +1,10 @@
+import '../../../shared/widgets/lifepulse.dart';
+import 'auth_surface.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../../../config/theme/app_theme.dart';
 import '../../../shared/models/enums.dart';
 import '../../../shared/widgets/loading_overlay.dart';
+import '../../../core/utils/phone_utils.dart';
 import '../logic/auth_provider.dart';
 
 class RegisterScreen extends StatefulWidget {
@@ -39,7 +41,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     final authProvider = context.read<AuthProvider>();
     authProvider.setRole(_selectedRole!);
 
-    final phone = '+91${_phoneController.text.trim()}';
+    final phone = normalizeIndianPhone(_phoneController.text);
     final success = await authProvider.sendOtp(phone);
 
     if (success && mounted) {
@@ -60,191 +62,91 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final authProvider = context.watch<AuthProvider>();
-
+    final auth = context.watch<AuthProvider>();
     return LoadingOverlay(
-      isLoading: authProvider.isLoading,
-      child: Scaffold(
-        appBar: AppBar(title: const Text('Register')),
-        body: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: Form(
-            key: _formKey,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  'Join as a...',
-                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 16),
-
-                // Role selection
-                _RoleCard(
-                  icon: Icons.local_hospital,
-                  title: 'Hospital',
-                  subtitle: 'Post blood requests and find donors',
-                  isSelected: _selectedRole == UserRole.hospital,
-                  onTap: () =>
-                      setState(() => _selectedRole = UserRole.hospital),
-                ),
-                const SizedBox(height: 12),
-                _RoleCard(
-                  icon: Icons.bloodtype,
-                  title: 'Donor',
-                  subtitle: 'Save lives by donating blood',
-                  isSelected: _selectedRole == UserRole.donor,
-                  onTap: () => setState(() => _selectedRole = UserRole.donor),
-                ),
-                const SizedBox(height: 24),
-
-                // Name
-                TextFormField(
-                  controller: _nameController,
-                  textCapitalization: TextCapitalization.words,
-                  decoration: InputDecoration(
-                    labelText: 'Full Name',
-                    prefixIcon: const Icon(Icons.person),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                  validator: (value) {
-                    if (value == null || value.trim().isEmpty) {
-                      return 'Name is required';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 16),
-
-                // Phone
-                TextFormField(
-                  controller: _phoneController,
-                  keyboardType: TextInputType.phone,
-                  decoration: InputDecoration(
-                    labelText: 'Phone Number',
-                    prefixText: '+91 ',
-                    prefixIcon: const Icon(Icons.phone),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                  validator: (value) {
-                    if (value == null || value.isEmpty) {
-                      return 'Phone number is required';
-                    }
-                    final cleaned = value.replaceAll(RegExp(r'[\s\-\+]'), '');
-                    if (cleaned.length < 10) {
-                      return 'Enter a valid phone number';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 16),
-
-                // Email (optional)
-                TextFormField(
-                  controller: _emailController,
-                  keyboardType: TextInputType.emailAddress,
-                  decoration: InputDecoration(
-                    labelText: 'Email (optional)',
-                    prefixIcon: const Icon(Icons.email),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 8),
-
-                if (authProvider.error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Text(
-                      authProvider.error!,
-                      style: const TextStyle(color: AppColors.critical),
-                    ),
-                  ),
-
-                const SizedBox(height: 16),
-
-                ElevatedButton(
-                  onPressed: authProvider.isLoading ? null : _proceed,
-                  child: const Text('Continue'),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _RoleCard extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final bool isSelected;
-  final VoidCallback onTap;
-
-  const _RoleCard({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.isSelected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: isSelected
-              ? AppColors.primary.withValues(alpha: 0.1)
-              : Colors.white,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: isSelected ? AppColors.primary : Colors.grey.shade300,
-            width: isSelected ? 2 : 1,
-          ),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              icon,
-              size: 40,
-              color: isSelected ? AppColors.primary : AppColors.textSecondary,
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                      color: isSelected
-                          ? AppColors.primary
-                          : AppColors.textPrimary,
-                    ),
-                  ),
-                  Text(
-                    subtitle,
-                    style: TextStyle(color: AppColors.textSecondary),
-                  ),
-                ],
+      isLoading: auth.isLoading,
+      child: AuthSurface(
+        back: true,
+        eyebrow: 'Find your place',
+        title: 'More care. More connection.',
+        description:
+            'Join as a donor or connect your hospital to the people ready to help.',
+        child: Form(
+          key: _formKey,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Create your account',
+                style: Theme.of(context).textTheme.headlineSmall,
               ),
-            ),
-            if (isSelected) Icon(Icons.check_circle, color: AppColors.primary),
-          ],
+              const SizedBox(height: 8),
+              const Text('First, choose how you’ll make a difference.'),
+              const SizedBox(height: 24),
+              AuthRoleCard(
+                title: 'Blood donor',
+                description: 'Be there when your community needs you.',
+                icon: Icons.volunteer_activism_outlined,
+                selected: _selectedRole == UserRole.donor,
+                onTap: () => setState(() => _selectedRole = UserRole.donor),
+              ),
+              const SizedBox(height: 12),
+              AuthRoleCard(
+                title: 'Hospital',
+                description: 'Coordinate requests and donation journeys.',
+                icon: Icons.local_hospital_outlined,
+                selected: _selectedRole == UserRole.hospital,
+                onTap: () => setState(() => _selectedRole = UserRole.hospital),
+              ),
+              const SizedBox(height: 24),
+              TextFormField(
+                controller: _nameController,
+                textCapitalization: TextCapitalization.words,
+                autofillHints: const [AutofillHints.name],
+                decoration: const InputDecoration(
+                  labelText: 'Full Name',
+                  prefixIcon: Icon(Icons.person_outline),
+                ),
+                validator: (v) =>
+                    v == null || v.trim().isEmpty ? 'Name is required' : null,
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: _phoneController,
+                keyboardType: TextInputType.phone,
+                autofillHints: const [AutofillHints.telephoneNumberNational],
+                decoration: const InputDecoration(
+                  labelText: 'Phone Number',
+                  prefixText: '+91 ',
+                  prefixIcon: Icon(Icons.phone_outlined),
+                ),
+                validator: validateIndianPhone,
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: _emailController,
+                keyboardType: TextInputType.emailAddress,
+                autofillHints: const [AutofillHints.email],
+                decoration: const InputDecoration(
+                  labelText: 'Email (optional)',
+                  prefixIcon: Icon(Icons.alternate_email),
+                ),
+              ),
+              AuthError(auth.error),
+              const SizedBox(height: 24),
+              LpButton(
+                label: 'Continue',
+                loading: auth.isLoading,
+                onPressed: _proceed,
+                icon: Icons.arrow_forward,
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Hospital accounts require verification before creating blood requests.',
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -299,82 +201,93 @@ class _RegisterOtpScreenState extends State<RegisterOtpScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final authProvider = context.watch<AuthProvider>();
-
+    final auth = context.watch<AuthProvider>();
     return LoadingOverlay(
-      isLoading: authProvider.isLoading,
-      child: Scaffold(
-        appBar: AppBar(title: const Text('Verify Phone')),
-        body: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: Form(
-            key: _formKey,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const SizedBox(height: 32),
-                Text(
-                  'Enter the 6-digit code sent to',
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodyLarge,
+      isLoading: auth.isLoading,
+      child: AuthSurface(
+        back: true,
+        eyebrow: 'One small step',
+        title: 'Let’s make it you.',
+        description:
+            'Verify your phone to continue to your donation community.',
+        child: Form(
+          key: _formKey,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Icon(
+                Icons.mark_email_read_outlined,
+                size: 40,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              const SizedBox(height: 20),
+              Text(
+                'Check your messages',
+                style: Theme.of(context).textTheme.headlineSmall,
+              ),
+              const SizedBox(height: 12),
+              const Text('Enter the 6-digit code sent to'),
+              const SizedBox(height: 4),
+              Text(
+                widget.phone,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 28),
+              TextFormField(
+                controller: _otpController,
+                keyboardType: TextInputType.number,
+                autofillHints: const [AutofillHints.oneTimeCode],
+                textInputAction: TextInputAction.done,
+                onFieldSubmitted: (_) {
+                  if (!auth.isLoading) _verifyAndRegister();
+                },
+                textAlign: TextAlign.center,
+                maxLength: 6,
+                style: const TextStyle(
+                  fontSize: 24,
+                  letterSpacing: 8,
+                  fontWeight: FontWeight.w700,
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  widget.phone,
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.primary,
-                  ),
+                decoration: const InputDecoration(
+                  labelText: 'Verification code',
+                  hintText: '000000',
+                  counterText: '',
                 ),
-                const SizedBox(height: 32),
-                TextFormField(
-                  controller: _otpController,
-                  keyboardType: TextInputType.number,
-                  textAlign: TextAlign.center,
-                  maxLength: 6,
-                  style: const TextStyle(
-                    fontSize: 24,
-                    letterSpacing: 12,
-                    fontWeight: FontWeight.bold,
-                  ),
-                  decoration: InputDecoration(
-                    hintText: '------',
-                    counterText: '',
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                  validator: (value) {
-                    if (value == null || value.isEmpty) return 'Enter OTP';
-                    if (value.length != 6) return 'OTP must be 6 digits';
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 8),
-                if (authProvider.error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Text(
-                      authProvider.error!,
-                      style: const TextStyle(color: AppColors.critical),
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
-                const SizedBox(height: 16),
-                ElevatedButton(
-                  onPressed: authProvider.isLoading ? null : _verifyAndRegister,
-                  child: const Text('Verify & Create Account'),
-                ),
-                const SizedBox(height: 16),
-                TextButton(
-                  onPressed: authProvider.isLoading
-                      ? null
-                      : () => authProvider.sendOtp(widget.phone),
-                  child: const Text('Resend OTP'),
-                ),
-              ],
-            ),
+                validator: (v) => v == null || v.isEmpty
+                    ? 'Enter OTP'
+                    : !RegExp(r'^[0-9]{6}$').hasMatch(v)
+                    ? 'OTP must be 6 digits'
+                    : null,
+              ),
+              AuthError(auth.error),
+              const SizedBox(height: 20),
+              LpButton(
+                label: 'Verify & Create Account',
+                loading: auth.isLoading,
+                onPressed: _verifyAndRegister,
+                icon: Icons.arrow_forward,
+              ),
+              const SizedBox(height: 12),
+              TextButton(
+                onPressed: auth.isLoading
+                    ? null
+                    : () async {
+                        final ok = await auth.sendOtp(widget.phone);
+                        if (ok && context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('A new code has been sent'),
+                            ),
+                          );
+                        }
+                      },
+                child: const Text('Resend OTP'),
+              ),
+              const Text(
+                'Wrong number? Go back to change it.',
+                textAlign: TextAlign.center,
+              ),
+            ],
           ),
         ),
       ),

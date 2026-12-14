@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import '../../config/theme/app_theme.dart';
 
 class BloodGroupBadge extends StatelessWidget {
   final String bloodGroup;
@@ -9,21 +8,28 @@ class BloodGroupBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: AppColors.primary.withValues(alpha: 0.1),
+        color: colors.primaryContainer,
         shape: BoxShape.circle,
-        border: Border.all(color: AppColors.primary, width: 2),
+        border: Border.all(color: colors.primary, width: 2),
       ),
       child: Center(
-        child: Text(
-          bloodGroup,
-          style: TextStyle(
-            color: AppColors.primary,
-            fontWeight: FontWeight.bold,
-            fontSize: size * 0.35,
+        child: Padding(
+          padding: const EdgeInsets.all(4),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              bloodGroup,
+              style: TextStyle(
+                color: colors.onPrimaryContainer,
+                fontWeight: FontWeight.bold,
+                fontSize: size * 0.35,
+              ),
+            ),
           ),
         ),
       ),

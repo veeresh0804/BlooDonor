@@ -1,106 +1,95 @@
 import 'package:flutter/material.dart';
+import '../../../shared/widgets/lifepulse.dart';
+import '../../../core/utils/phone_utils.dart';
+import '../../donor_journey/data/donor_journey_service.dart';
 import '../../../config/theme/app_theme.dart';
 import '../../../shared/models/blood_request.dart';
 
 class CommunitySosScreen extends StatelessWidget {
   final BloodRequest request;
   final String hospitalName;
+  final Future<void> Function(String, String, String)? submitLead;
 
   const CommunitySosScreen({
     super.key,
     required this.request,
     required this.hospitalName,
+    this.submitLead,
   });
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(title: const Text('Community SOS')),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
+      body: LifePulsePage(
+        maxWidth: 760,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // SOS header
-            Container(
-              padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(
-                color: AppColors.critical.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: AppColors.critical),
-              ),
-              child: Column(
-                children: [
-                  const Icon(
-                    Icons.campaign,
-                    size: 64,
-                    color: AppColors.critical,
-                  ),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'COMMUNITY SOS',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                      color: AppColors.critical,
-                      letterSpacing: 2,
+            const LpHeader(
+              eyebrow: 'Together, we give hope',
+              title: 'Know someone who can help?',
+              subtitle:
+                  'An introduction can make all the difference. Share a contact only with their permission.',
+            ),
+            LpEntrance(
+              child: LpCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    LpStatus(
+                      label: 'Blood needed · ${request.bloodGroupLabel}',
+                      icon: Icons.water_drop_outlined,
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'We urgently need ${request.bloodGroupLabel} blood',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w600,
+                    const SizedBox(height: 20),
+                    Text(
+                      hospitalName,
+                      style: Theme.of(context).textTheme.titleLarge,
                     ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'at $hospitalName',
-                    style: TextStyle(color: AppColors.textSecondary),
-                  ),
-                ],
+                    const SizedBox(height: 8),
+                    Text(
+                      '${request.units} unit${request.units == 1 ? '' : 's'} requested',
+                      style: Theme.of(context).textTheme.bodyLarge,
+                    ),
+                    const SizedBox(height: 20),
+                    const Text(
+                      'You do not need to be a match to refer someone. The hospital will assess donation eligibility.',
+                    ),
+                  ],
+                ),
               ),
             ),
-            const SizedBox(height: 24),
-
-            // Explanation
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(12),
+            const LpSection(
+              title: 'Make an introduction',
+              subtitle: 'Please check with them before sharing.',
+            ),
+            LpCard(
+              child: _LeadSubmissionForm(
+                request: request,
+                submitLead: submitLead,
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'No matching donor found nearby',
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      color: AppColors.textSecondary,
+            ),
+            const SizedBox(height: 20),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.lock_outline,
+                  size: 20,
+                  color: colors.onSurfaceVariant,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Their contact details are shared with the requesting hospital and remain visible to you. They are not posted publicly.',
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: colors.onSurfaceVariant,
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Even if your blood group does not match, you might know someone with ${request.bloodGroupLabel} blood who can help.',
-                    style: const TextStyle(height: 1.5),
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
-            const SizedBox(height: 24),
-
-            // Lead submission form
-            Text(
-              'Know someone with ${request.bloodGroupLabel}?',
-              style: Theme.of(
-                context,
-              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 12),
-            _LeadSubmissionForm(request: request),
           ],
         ),
       ),
@@ -111,7 +100,8 @@ class CommunitySosScreen extends StatelessWidget {
 class _LeadSubmissionForm extends StatefulWidget {
   final BloodRequest request;
 
-  const _LeadSubmissionForm({required this.request});
+  final Future<void> Function(String, String, String)? submitLead;
+  const _LeadSubmissionForm({required this.request, this.submitLead});
 
   @override
   State<_LeadSubmissionForm> createState() => _LeadSubmissionFormState();
@@ -122,6 +112,9 @@ class _LeadSubmissionFormState extends State<_LeadSubmissionForm> {
   final _phoneController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
   bool _submitted = false;
+  bool _submitting = false;
+  bool _consent = false;
+  String? _error;
 
   @override
   void dispose() {
@@ -130,47 +123,68 @@ class _LeadSubmissionFormState extends State<_LeadSubmissionForm> {
     super.dispose();
   }
 
-  void _submit() {
-    if (!_formKey.currentState!.validate()) return;
-
-    // TODO: Submit lead to Supabase leads table
-    setState(() => _submitted = true);
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Thank you! The hospital will contact them directly.'),
-        backgroundColor: AppColors.eligible,
-      ),
-    );
+  Future<void> _submit() async {
+    if (_submitting || !_formKey.currentState!.validate()) return;
+    if (!_consent) {
+      setState(
+        () => _error =
+            'Please confirm their consent before sharing contact details.',
+      );
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+    try {
+      final submit = widget.submitLead ?? DonorJourneyService().submitOwnLead;
+      await submit(
+        widget.request.id,
+        _nameController.text.trim(),
+        normalizeIndianPhone(_phoneController.text),
+      );
+      if (!mounted) return;
+      setState(() => _submitted = true);
+    } catch (_) {
+      if (!mounted) return;
+      setState(
+        () => _error =
+            'Could not save the lead. Check your connection and try again.',
+      );
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final success = AppStatusColors.foreground(scheme, AppColors.eligible);
     if (_submitted) {
       return Container(
         padding: const EdgeInsets.all(24),
         decoration: BoxDecoration(
-          color: AppColors.eligible.withValues(alpha: 0.1),
+          color: success.withValues(alpha: 0.1),
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: AppColors.eligible),
+          border: Border.all(color: success),
         ),
         child: Column(
           children: [
-            const Icon(Icons.check_circle, size: 48, color: AppColors.eligible),
+            Icon(Icons.check_circle, size: 48, color: success),
             const SizedBox(height: 12),
-            const Text(
+            Text(
               'Lead Submitted!',
               style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.bold,
-                color: AppColors.eligible,
+                color: success,
               ),
             ),
             const SizedBox(height: 8),
             Text(
               'The hospital will contact ${_nameController.text} directly. If they donate, they will be invited to register.',
               textAlign: TextAlign.center,
-              style: TextStyle(color: AppColors.textSecondary),
+              style: TextStyle(color: scheme.onSurfaceVariant),
             ),
           ],
         ),
@@ -183,6 +197,7 @@ class _LeadSubmissionFormState extends State<_LeadSubmissionForm> {
         children: [
           TextFormField(
             controller: _nameController,
+            enabled: !_submitting,
             textCapitalization: TextCapitalization.words,
             decoration: InputDecoration(
               labelText: 'Their Name',
@@ -192,13 +207,18 @@ class _LeadSubmissionFormState extends State<_LeadSubmissionForm> {
               ),
             ),
             validator: (value) {
-              if (value == null || value.trim().isEmpty) return 'Required';
+              if (value == null ||
+                  value.trim().length < 2 ||
+                  value.trim().length > 100) {
+                return 'Enter a name between 2 and 100 characters';
+              }
               return null;
             },
           ),
           const SizedBox(height: 12),
           TextFormField(
             controller: _phoneController,
+            enabled: !_submitting,
             keyboardType: TextInputType.phone,
             decoration: InputDecoration(
               labelText: 'Their Phone Number',
@@ -208,17 +228,24 @@ class _LeadSubmissionFormState extends State<_LeadSubmissionForm> {
                 borderRadius: BorderRadius.circular(12),
               ),
             ),
-            validator: (value) {
-              if (value == null || value.isEmpty) return 'Required';
-              if (value.length < 10) return 'Enter valid phone';
-              return null;
-            },
+            validator: validateIndianPhone,
           ),
+          CheckboxListTile(
+            value: _consent,
+            onChanged: _submitting
+                ? null
+                : (value) => setState(() => _consent = value ?? false),
+            title: const Text(
+              'They agreed to share their name and phone with this hospital for this request.',
+            ),
+          ),
+          if (_error != null)
+            Text(_error!, style: TextStyle(color: scheme.error)),
           const SizedBox(height: 16),
           SizedBox(
             width: double.infinity,
             child: ElevatedButton(
-              onPressed: _submit,
+              onPressed: _submitting ? null : _submit,
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.critical,
                 padding: const EdgeInsets.symmetric(vertical: 16),

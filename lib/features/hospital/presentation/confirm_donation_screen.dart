@@ -1,9 +1,11 @@
+import '../../../shared/widgets/lifepulse.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../config/theme/app_theme.dart';
 import '../../../config/constants/app_constants.dart';
 import '../../../shared/models/enums.dart';
 import '../logic/hospital_provider.dart';
+import 'rate_donor_screen.dart';
 
 class ConfirmDonationScreen extends StatefulWidget {
   final String donorId;
@@ -29,28 +31,34 @@ class _ConfirmDonationScreenState extends State<ConfirmDonationScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final saving = context.watch<HospitalProvider>().isLoading;
+    final scheme = Theme.of(context).colorScheme;
+    final success = AppStatusColors.foreground(scheme, AppColors.eligible);
     return Scaffold(
       appBar: AppBar(title: const Text('Confirm Donation')),
-      body: SingleChildScrollView(
+      body: LifePulsePage(
+        maxWidth: 760,
         padding: const EdgeInsets.all(24),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            const LpHeader(
+              eyebrow: 'Donation record',
+              title: 'Confirm a completed donation.',
+              subtitle:
+                  'Record the actual units collected. The server checks arrival, screening and eligibility before saving.',
+            ),
             // Donor info
             Container(
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
-                color: AppColors.eligible.withValues(alpha: 0.1),
+                color: success.withValues(alpha: 0.1),
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: AppColors.eligible),
+                border: Border.all(color: success),
               ),
               child: Column(
                 children: [
-                  const Icon(
-                    Icons.check_circle,
-                    size: 64,
-                    color: AppColors.eligible,
-                  ),
+                  Icon(Icons.check_circle, size: 64, color: success),
                   const SizedBox(height: 12),
                   Text(
                     widget.donorName,
@@ -63,7 +71,7 @@ class _ConfirmDonationScreenState extends State<ConfirmDonationScreen> {
                   Text(
                     'Blood Group: ${widget.bloodGroup}',
                     style: TextStyle(
-                      color: AppColors.textSecondary,
+                      color: scheme.onSurfaceVariant,
                       fontSize: 16,
                     ),
                   ),
@@ -122,7 +130,7 @@ class _ConfirmDonationScreenState extends State<ConfirmDonationScreen> {
                     vertical: 8,
                   ),
                   decoration: BoxDecoration(
-                    border: Border.all(color: Colors.grey.shade300),
+                    border: Border.all(color: scheme.outline),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(
@@ -142,7 +150,7 @@ class _ConfirmDonationScreenState extends State<ConfirmDonationScreen> {
             const SizedBox(height: 32),
 
             ElevatedButton(
-              onPressed: _confirm,
+              onPressed: saving ? null : _confirm,
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.eligible,
                 padding: const EdgeInsets.symmetric(vertical: 18),
@@ -173,21 +181,56 @@ class _ConfirmDonationScreenState extends State<ConfirmDonationScreen> {
       units: _units,
     );
 
+    if (!success && mounted) {
+      // Previously a failed confirm was silent. It now also covers the server
+      // rejecting a confirm because the request is no longer active.
+      final err = context.read<HospitalProvider>().error;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            err != null && err.toLowerCase().contains('not active')
+                ? 'This request is already fulfilled or cancelled.'
+                : 'Could not confirm donation. Please try again.',
+          ),
+          backgroundColor: AppColors.critical,
+        ),
+      );
+      return;
+    }
+
     if (success && mounted) {
       showDialog(
         context: context,
-        builder: (context) => AlertDialog(
+        barrierDismissible: false,
+        builder: (dialogContext) => AlertDialog(
           title: const Text('Donation Confirmed!'),
-          content: Text(
-            '${widget.donorName}\'s donation has been recorded. '
-            'A digital certificate will be generated and the donor will be notified.',
-          ),
+          content: Text('${widget.donorName}\'s donation has been recorded.'),
           actions: [
-            ElevatedButton(
+            TextButton(
               onPressed: () {
-                Navigator.of(context).popUntil((route) => route.isFirst);
+                // Close dialog, then return to the tracker (not the app root)
+                // so other donors can still be confirmed.
+                Navigator.of(dialogContext).pop();
+                if (mounted) Navigator.of(context).pop();
               },
               child: const Text('Done'),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                Navigator.of(dialogContext).pop();
+                if (!mounted) return;
+                await Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => RateDonorScreen(
+                      donorId: widget.donorId,
+                      donorName: widget.donorName,
+                      requestId: widget.requestId,
+                    ),
+                  ),
+                );
+                if (mounted) Navigator.of(context).pop();
+              },
+              child: const Text('Rate Donor'),
             ),
           ],
         ),
@@ -211,53 +254,43 @@ class _DonationTypeCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    final scheme = Theme.of(context).colorScheme;
+    final success = AppStatusColors.foreground(scheme, AppColors.eligible);
+    return LpChoiceSurface(
+      selected: isSelected,
+      accent: AppColors.eligible,
       onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: isSelected
-              ? AppColors.eligible.withValues(alpha: 0.1)
-              : Colors.white,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: isSelected ? AppColors.eligible : Colors.grey.shade200,
+      child: Row(
+        children: [
+          Icon(
+            isSelected
+                ? Icons.radio_button_checked
+                : Icons.radio_button_unchecked,
+            color: isSelected ? success : scheme.onSurfaceVariant,
           ),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              isSelected
-                  ? Icons.radio_button_checked
-                  : Icons.radio_button_unchecked,
-              color: isSelected ? AppColors.eligible : AppColors.textSecondary,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    label,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: isSelected
-                          ? AppColors.eligible
-                          : AppColors.textPrimary,
-                    ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: isSelected ? success : scheme.onSurface,
                   ),
-                  Text(
-                    'Cooldown: $cooldownDays days',
-                    style: TextStyle(
-                      color: AppColors.textSecondary,
-                      fontSize: 12,
-                    ),
+                ),
+                Text(
+                  'Cooldown: $cooldownDays days',
+                  style: TextStyle(
+                    color: scheme.onSurfaceVariant,
+                    fontSize: 12,
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

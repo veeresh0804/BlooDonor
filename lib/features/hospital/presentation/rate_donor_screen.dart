@@ -1,6 +1,8 @@
+import '../../../shared/widgets/lifepulse.dart';
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:provider/provider.dart';
 import '../../../config/theme/app_theme.dart';
+import '../logic/hospital_provider.dart';
 
 class RateDonorScreen extends StatefulWidget {
   final String donorId;
@@ -34,13 +36,21 @@ class _RateDonorScreenState extends State<RateDonorScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(title: const Text('Rate Donor')),
-      body: SingleChildScrollView(
+      body: LifePulsePage(
+        maxWidth: 760,
         padding: const EdgeInsets.all(24),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            const LpHeader(
+              eyebrow: 'Donor experience',
+              title: 'Recognise their contribution.',
+              subtitle:
+                  'Share respectful feedback about this completed donation.',
+            ),
             // Donor header
             Container(
               padding: const EdgeInsets.all(24),
@@ -83,23 +93,29 @@ class _RateDonorScreenState extends State<RateDonorScreen> {
             // Star rating
             Text(
               'Overall Rating',
-              style: Theme.of(context)
-                  .textTheme
-                  .titleMedium
-                  ?.copyWith(fontWeight: FontWeight.bold),
+              style: Theme.of(
+                context,
+              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
+            Wrap(
+              alignment: WrapAlignment.center,
               children: List.generate(5, (index) {
-                return GestureDetector(
-                  onTap: () => setState(() => _stars = index + 1),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: Icon(
+                return Semantics(
+                  label: 'Rate ${index + 1} out of 5',
+                  selected: _stars == index + 1,
+                  child: IconButton(
+                    onPressed: _isSubmitting
+                        ? null
+                        : () => setState(() => _stars = index + 1),
+                    iconSize: 32,
+                    focusColor: scheme.primary.withValues(alpha: .22),
+                    icon: Icon(
                       index < _stars ? Icons.star : Icons.star_border,
-                      color: AppColors.urgent,
-                      size: 40,
+                      color: AppStatusColors.foreground(
+                        scheme,
+                        AppColors.urgent,
+                      ),
                     ),
                   ),
                 );
@@ -110,10 +126,9 @@ class _RateDonorScreenState extends State<RateDonorScreen> {
             // Quick tags
             Text(
               'Quick Feedback',
-              style: Theme.of(context)
-                  .textTheme
-                  .titleMedium
-                  ?.copyWith(fontWeight: FontWeight.bold),
+              style: Theme.of(
+                context,
+              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 12),
             Wrap(
@@ -128,8 +143,7 @@ class _RateDonorScreenState extends State<RateDonorScreen> {
                 _FeedbackChip(
                   label: '👔 Professional',
                   selected: _professional,
-                  onTap: () =>
-                      setState(() => _professional = !_professional),
+                  onTap: () => setState(() => _professional = !_professional),
                 ),
                 _FeedbackChip(
                   label: '🤝 Helpful',
@@ -143,17 +157,18 @@ class _RateDonorScreenState extends State<RateDonorScreen> {
             // Optional comment
             Text(
               'Additional Comments (Optional)',
-              style: Theme.of(context)
-                  .textTheme
-                  .titleMedium
-                  ?.copyWith(fontWeight: FontWeight.bold),
+              style: Theme.of(
+                context,
+              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
             TextField(
               controller: _commentController,
               maxLines: 3,
+              maxLength: 1000,
               decoration: InputDecoration(
-                hintText: 'Any feedback for this donor...',
+                hintText: 'Feedback about the donation experience',
+                helperText: 'Avoid patient, medical and contact information.',
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
                 ),
@@ -164,19 +179,20 @@ class _RateDonorScreenState extends State<RateDonorScreen> {
             ElevatedButton(
               onPressed: _isSubmitting ? null : _submitRating,
               style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.eligible,
+                backgroundColor: scheme.secondary,
+                foregroundColor: scheme.onSecondary,
                 padding: const EdgeInsets.symmetric(vertical: 18),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(16),
                 ),
               ),
               child: _isSubmitting
-                  ? const SizedBox(
+                  ? SizedBox(
                       height: 20,
                       width: 20,
                       child: CircularProgressIndicator(
                         strokeWidth: 2,
-                        color: Colors.white,
+                        color: scheme.onSecondary,
                       ),
                     )
                   : const Text(
@@ -184,16 +200,15 @@ class _RateDonorScreenState extends State<RateDonorScreen> {
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.bold,
-                        color: Colors.white,
                       ),
                     ),
             ),
             const SizedBox(height: 12),
             TextButton(
-              onPressed: () => Navigator.pop(context),
+              onPressed: _isSubmitting ? null : () => Navigator.pop(context),
               child: Text(
                 'Skip',
-                style: TextStyle(color: AppColors.textSecondary),
+                style: TextStyle(color: scheme.onSurfaceVariant),
               ),
             ),
           ],
@@ -202,50 +217,34 @@ class _RateDonorScreenState extends State<RateDonorScreen> {
     );
   }
 
-  void _submitRating() async {
+  Future<void> _submitRating() async {
+    if (_isSubmitting) return;
     setState(() => _isSubmitting = true);
-
-    try {
-      final tags = <String>[];
-      if (_punctual) tags.add('punctual');
-      if (_professional) tags.add('professional');
-      if (_helpful) tags.add('helpful');
-
-      await Supabase.instance.client.from('donor_ratings').insert({
-        'donor_id': widget.donorId,
-        'request_id': widget.requestId,
-        'stars': _stars,
-        'rating_score': _stars,
-        'punctual': _punctual,
-        'professional': _professional,
-        'helpful': _helpful,
-        'tags': tags,
-        'comment': _commentController.text.trim().isNotEmpty
-            ? _commentController.text.trim()
-            : null,
-      });
-
-      if (mounted) {
-        Navigator.pop(context);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Rating submitted! Thank you.'),
-            backgroundColor: AppColors.eligible,
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to submit rating: $e'),
-            backgroundColor: AppColors.critical,
-          ),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isSubmitting = false);
-    }
+    final comment = _commentController.text.trim();
+    final result = await context.read<HospitalProvider>().submitRating(
+      requestId: widget.requestId,
+      donorId: widget.donorId,
+      stars: _stars,
+      punctual: _punctual,
+      professional: _professional,
+      helpful: _helpful,
+      comment: comment.isEmpty ? null : comment,
+    );
+    if (!mounted) return;
+    setState(() => _isSubmitting = false);
+    final messenger = ScaffoldMessenger.of(context);
+    if (result != HospitalRatingResult.failed) Navigator.pop(context);
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(switch (result) {
+          HospitalRatingResult.saved => 'Rating submitted. Thank you.',
+          HospitalRatingResult.alreadyRated =>
+            'This donation already has a rating.',
+          HospitalRatingResult.failed =>
+            'Could not confirm the rating was saved.',
+        }),
+      ),
+    );
   }
 }
 
@@ -262,24 +261,20 @@ class _FeedbackChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    final scheme = Theme.of(context).colorScheme;
+    return LpChoiceSurface(
+      selected: selected,
+      accent: AppColors.eligible,
       onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        decoration: BoxDecoration(
-          color: selected
-              ? AppColors.eligible.withValues(alpha: 0.15)
-              : Colors.white,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: selected ? AppColors.eligible : Colors.grey.shade300,
-          ),
-        ),
+      child: Center(
+        widthFactor: 1,
         child: Text(
           label,
           style: TextStyle(
             fontWeight: selected ? FontWeight.bold : FontWeight.normal,
-            color: selected ? AppColors.eligible : AppColors.textPrimary,
+            color: selected
+                ? AppStatusColors.foreground(scheme, AppColors.eligible)
+                : scheme.onSurface,
           ),
         ),
       ),

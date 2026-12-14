@@ -1,14 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import '../../../config/theme/app_theme.dart';
+import '../../../core/utils/city_name.dart';
+import '../../../shared/widgets/lifepulse.dart';
 import '../../../config/constants/app_constants.dart';
+import '../../../shared/models/donor_profile.dart';
 import '../../../shared/models/enums.dart';
 import '../../../shared/widgets/loading_overlay.dart';
+import '../../../shared/widgets/location_fields.dart';
+import '../../emergency_contact/presentation/emergency_contact_consent_screen.dart';
 import '../logic/donor_provider.dart';
 
 class DonorProfileSetup extends StatefulWidget {
-  const DonorProfileSetup({super.key});
+  const DonorProfileSetup({super.key, this.initialProfile});
+
+  final DonorProfile? initialProfile;
 
   @override
   State<DonorProfileSetup> createState() => _DonorProfileSetupState();
@@ -17,20 +23,39 @@ class DonorProfileSetup extends StatefulWidget {
 class _DonorProfileSetupState extends State<DonorProfileSetup> {
   final _emergencyNameController = TextEditingController();
   final _emergencyPhoneController = TextEditingController();
+  final _latitudeController = TextEditingController();
+  final _longitudeController = TextEditingController();
+  final _cityController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
 
   BloodGroup _bloodGroup = BloodGroup.o;
   RhFactor _rhFactor = RhFactor.positive;
   int _radiusKm = 10;
 
-  // Default Hyderabad coordinates
-  final double _lat = 17.3850;
-  final double _lng = 78.4867;
+  @override
+  void initState() {
+    super.initState();
+    final profile = widget.initialProfile;
+    if (profile == null) return;
+    _bloodGroup = profile.bloodGroup;
+    _rhFactor = profile.rhFactor;
+    _cityController.text = profile.city;
+    _radiusKm = profile.radiusKm.clamp(5, 30).toInt();
+    _emergencyNameController.text = profile.emergencyContactName ?? '';
+    _emergencyPhoneController.text = profile.emergencyContactPhone ?? '';
+    if (profile.matchingLocationConfirmed) {
+      _latitudeController.text = profile.lat?.toString() ?? '';
+      _longitudeController.text = profile.lng?.toString() ?? '';
+    }
+  }
 
   @override
   void dispose() {
     _emergencyNameController.dispose();
     _emergencyPhoneController.dispose();
+    _latitudeController.dispose();
+    _longitudeController.dispose();
+    _cityController.dispose();
     super.dispose();
   }
 
@@ -38,15 +63,20 @@ class _DonorProfileSetupState extends State<DonorProfileSetup> {
     if (!_formKey.currentState!.validate()) return;
 
     final userId = Supabase.instance.client.auth.currentUser?.id;
-    if (userId == null) return;
+    if (userId == null ||
+        (widget.initialProfile != null &&
+            widget.initialProfile!.userId != userId)) {
+      return;
+    }
 
     final provider = context.read<DonorProvider>();
     final success = await provider.saveProfile(
       userId: userId,
       bloodGroup: _bloodGroup,
       rhFactor: _rhFactor,
-      lat: _lat,
-      lng: _lng,
+      city: _cityController.text.trim(),
+      lat: double.parse(_latitudeController.text.trim()),
+      lng: double.parse(_longitudeController.text.trim()),
       radiusKm: _radiusKm,
       emergencyContactName: _emergencyNameController.text.trim().isEmpty
           ? null
@@ -57,29 +87,56 @@ class _DonorProfileSetupState extends State<DonorProfileSetup> {
     );
 
     if (success && mounted) {
-      Navigator.of(context).popUntil((route) => route.isFirst);
+      if (widget.initialProfile != null) {
+        Navigator.of(context).pop();
+      } else {
+        Navigator.of(context).popUntil((route) => route.isFirst);
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<DonorProvider>();
+    final scheme = Theme.of(context).colorScheme;
 
     return LoadingOverlay(
       isLoading: provider.isLoading,
       child: Scaffold(
-        appBar: AppBar(title: const Text('Donor Profile')),
-        body: SingleChildScrollView(
+        appBar: AppBar(
+          actions: const [EmergencyContactConsentAction()],
+          title: Text(
+            widget.initialProfile == null
+                ? 'Donor profile'
+                : 'Edit donor profile',
+          ),
+        ),
+        body: LifePulsePage(
+          maxWidth: 760,
           padding: const EdgeInsets.all(24),
           child: Form(
             key: _formKey,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Icon(Icons.bloodtype, size: 64, color: AppColors.primary),
+                const LpHeader(
+                  eyebrow: '01 / YOUR PROFILE',
+                  title: 'Start with what makes you, you.',
+                  subtitle:
+                      'A few details help hospitals find the right match.',
+                ),
+                const SizedBox(height: 24),
+                const LpJourney(
+                  labels: ['Blood type', 'Preferences', 'Contact'],
+                  currentIndex: 0,
+                ),
+                const SizedBox(height: 24),
+                Icon(Icons.bloodtype, size: 64, color: scheme.primary),
                 const SizedBox(height: 16),
                 Text(
-                  'Set up your donor profile',
+                  widget.initialProfile == null
+                      ? 'Set up your donor profile'
+                      : 'Update your donor profile',
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                     fontWeight: FontWeight.bold,
@@ -90,7 +147,7 @@ class _DonorProfileSetupState extends State<DonorProfileSetup> {
                   'This helps us match you with nearby hospitals when someone needs blood.',
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: AppColors.textSecondary,
+                    color: scheme.onSurfaceVariant,
                   ),
                 ),
                 const SizedBox(height: 32),
@@ -120,11 +177,11 @@ class _DonorProfileSetupState extends State<DonorProfileSetup> {
                           });
                         }
                       },
-                      selectedColor: AppColors.primary.withValues(alpha: 0.2),
+                      selectedColor: scheme.primaryContainer,
                       labelStyle: TextStyle(
                         color: isSelected
-                            ? AppColors.primary
-                            : AppColors.textPrimary,
+                            ? scheme.onPrimaryContainer
+                            : scheme.onSurface,
                         fontWeight: isSelected
                             ? FontWeight.bold
                             : FontWeight.normal,
@@ -169,16 +226,16 @@ class _DonorProfileSetupState extends State<DonorProfileSetup> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'How far you are willing to travel to donate',
+                  'The farthest away you want to receive a matching request.',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: AppColors.textSecondary,
+                    color: scheme.onSurfaceVariant,
                   ),
                 ),
                 Slider(
                   value: _radiusKm.toDouble(),
                   min: 5,
                   max: 30,
-                  divisions: 5,
+                  divisions: 25,
                   label: '$_radiusKm km',
                   onChanged: (value) {
                     setState(() => _radiusKm = value.round());
@@ -186,28 +243,31 @@ class _DonorProfileSetupState extends State<DonorProfileSetup> {
                 ),
                 const SizedBox(height: 8),
 
-                // Location info
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AppColors.normal.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: AppColors.normal.withValues(alpha: 0.3),
-                    ),
+                TextFormField(
+                  controller: _cityController,
+                  textCapitalization: TextCapitalization.words,
+                  maxLength: 100,
+                  decoration: const InputDecoration(
+                    labelText: 'City',
+                    prefixIcon: Icon(Icons.location_city_outlined),
                   ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.info_outline, color: AppColors.normal),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          'Location set to Hyderabad center. GPS-based location coming soon.',
-                          style: TextStyle(color: AppColors.normal),
-                        ),
-                      ),
-                    ],
-                  ),
+                  validator: (value) {
+                    if (normalizeCityName(value) == null) {
+                      return 'Enter a valid city name';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 16),
+
+                const LpSection(
+                  title: 'Matching location',
+                  subtitle:
+                      'Use your device location or enter coordinates from a nearby map pin. Your saved location is used to find requests within your alert radius.',
+                ),
+                LocationFields(
+                  latitude: _latitudeController,
+                  longitude: _longitudeController,
                 ),
                 const SizedBox(height: 24),
 
@@ -220,9 +280,9 @@ class _DonorProfileSetupState extends State<DonorProfileSetup> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  "We'll notify them when you go to donate",
+                  'Add a contact only with their permission. You can choose whether to send them an update during a donation journey.',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: AppColors.textSecondary,
+                    color: scheme.onSurfaceVariant,
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -257,7 +317,7 @@ class _DonorProfileSetupState extends State<DonorProfileSetup> {
                     padding: const EdgeInsets.only(bottom: 8),
                     child: Text(
                       provider.error!,
-                      style: const TextStyle(color: AppColors.critical),
+                      style: TextStyle(color: scheme.error),
                     ),
                   ),
 

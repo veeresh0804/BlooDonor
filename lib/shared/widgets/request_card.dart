@@ -4,177 +4,135 @@ import '../models/blood_request.dart';
 import '../models/enums.dart';
 import 'blood_group_badge.dart';
 import 'urgency_badge.dart';
+import 'lifepulse.dart';
 
 class RequestCard extends StatelessWidget {
+  const RequestCard({super.key, required this.request, this.onTap});
   final BloodRequest request;
   final VoidCallback? onTap;
-
-  const RequestCard({super.key, required this.request, this.onTap});
-
   @override
   Widget build(BuildContext context) {
-    final timeAgo = _timeAgo(request.createdAt);
-
-    return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  BloodGroupBadge(
-                    bloodGroup: request.bloodGroupLabel,
-                    size: 48,
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '${request.bloodGroupLabel} — ${request.units} unit${request.units > 1 ? 's' : ''}',
-                          style: const TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
+    final theme = Theme.of(context);
+    final remaining = (request.units - request.unitsFulfilled).clamp(
+      0,
+      request.units,
+    );
+    final (status, color) = switch (request.status) {
+      RequestStatus.active => ('Active', theme.colorScheme.secondary),
+      RequestStatus.fulfilled => ('Fulfilled', theme.colorScheme.secondary),
+      RequestStatus.cancelled => (
+        'Cancelled',
+        theme.colorScheme.onSurfaceVariant,
+      ),
+      RequestStatus.escalating => ('Escalating', AppColors.urgent),
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Card(
+        child: InkWell(
+          onTap: onTap,
+          focusColor: theme.colorScheme.primary.withValues(alpha: .20),
+          borderRadius: BorderRadius.circular(20),
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    HeroMode(
+                      enabled: !MediaQuery.disableAnimationsOf(context),
+                      child: Hero(
+                        tag: 'request-blood-${request.id}',
+                        child: Material(
+                          color: Colors.transparent,
+                          child: BloodGroupBadge(
+                            bloodGroup: request.bloodGroupLabel,
+                            size: 56,
                           ),
                         ),
-                        Text(
-                          timeAgo,
-                          style: TextStyle(
-                            color: AppColors.textSecondary,
-                            fontSize: 13,
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${request.bloodGroupLabel} blood needed',
+                            style: theme.textTheme.titleMedium,
                           ),
-                        ),
-                      ],
+                          const SizedBox(height: 5),
+                          Text(
+                            '$remaining of ${request.units} units remaining',
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  UrgencyBadge(urgency: request.urgency),
-                ],
-              ),
-
-              if (request.patientStory != null &&
-                  request.patientStory!.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AppColors.background,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    request.patientStory!,
-                    style: TextStyle(
-                      color: AppColors.textSecondary,
-                      fontStyle: FontStyle.italic,
-                      height: 1.4,
+                  ],
+                ),
+                const SizedBox(height: 20),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    UrgencyBadge(urgency: request.urgency),
+                    LpStatus(label: status, color: color),
+                  ],
+                ),
+                const SizedBox(height: 20),
+                Semantics(
+                  label:
+                      '${request.unitsFulfilled} of ${request.units} units fulfilled',
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: LinearProgressIndicator(
+                      minHeight: 5,
+                      value: request.units > 0
+                          ? (request.unitsFulfilled / request.units).clamp(0, 1)
+                          : 0,
                     ),
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
-              ],
-
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  _StatusChip(status: request.status),
-                  const Spacer(),
-                  Icon(
-                    Icons.people_outline,
-                    size: 16,
-                    color: AppColors.textSecondary,
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    '${request.donorsNotified} notified',
-                    style: TextStyle(
-                      color: AppColors.textSecondary,
-                      fontSize: 13,
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${request.donorsNotified} donors matched',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  // Blood drop fill indicator
-                  _BloodDropFill(
-                    fulfilled: request.unitsFulfilled,
-                    total: request.units,
-                  ),
-                ],
-              ),
-            ],
+                    if (onTap != null) ...[
+                      Expanded(
+                        child: Text(
+                          'View request',
+                          textAlign: TextAlign.end,
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            color: theme.colorScheme.primary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Icon(
+                        Icons.arrow_forward_rounded,
+                        size: 18,
+                        color: theme.colorScheme.primary,
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
-    );
-  }
-
-  String _timeAgo(DateTime dateTime) {
-    final diff = DateTime.now().difference(dateTime);
-    if (diff.inMinutes < 1) return 'Just now';
-    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
-    if (diff.inHours < 24) return '${diff.inHours}h ago';
-    return '${diff.inDays}d ago';
-  }
-}
-
-class _StatusChip extends StatelessWidget {
-  final RequestStatus status;
-
-  const _StatusChip({required this.status});
-
-  @override
-  Widget build(BuildContext context) {
-    final (color, label) = switch (status) {
-      RequestStatus.active => (AppColors.eligible, 'Active'),
-      RequestStatus.fulfilled => (AppColors.normal, 'Fulfilled'),
-      RequestStatus.cancelled => (AppColors.cooldown, 'Cancelled'),
-      RequestStatus.escalating => (AppColors.urgent, 'Escalating'),
-    };
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.15),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          color: color,
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-    );
-  }
-}
-
-class _BloodDropFill extends StatelessWidget {
-  final int fulfilled;
-  final int total;
-
-  const _BloodDropFill({required this.fulfilled, required this.total});
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(Icons.water_drop, size: 16, color: AppColors.critical),
-        const SizedBox(width: 4),
-        Text(
-          '$fulfilled/$total',
-          style: TextStyle(
-            color: AppColors.textSecondary,
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ],
     );
   }
 }

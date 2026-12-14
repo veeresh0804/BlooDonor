@@ -2,50 +2,44 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../config/theme/app_theme.dart';
+import '../../../shared/widgets/lifepulse.dart';
 import '../../../shared/models/blood_request.dart';
 import '../../../shared/models/enums.dart';
 import '../../../shared/widgets/blood_group_badge.dart';
 import '../../../shared/widgets/urgency_badge.dart';
-import '../logic/donor_provider.dart';
+import '../../community/presentation/community_sos_screen.dart';
 import '../../donor_journey/logic/donor_journey_provider.dart';
+import '../logic/donor_provider.dart';
+import 'cooldown_override_screen.dart';
 import 'health_check_screen.dart';
+import 'journey_screen.dart';
 
 class EmergencyCardScreen extends StatefulWidget {
   final BloodRequest request;
   final String hospitalName;
   final int distanceKm;
+  final DonorResponseStatus? initialResponseStatus;
 
   const EmergencyCardScreen({
     super.key,
     required this.request,
     required this.hospitalName,
     required this.distanceKm,
+    this.initialResponseStatus,
   });
 
   @override
   State<EmergencyCardScreen> createState() => _EmergencyCardScreenState();
 }
 
-class _EmergencyCardScreenState extends State<EmergencyCardScreen>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _pulseController;
-  late Animation<double> _pulseAnimation;
+class _EmergencyCardScreenState extends State<EmergencyCardScreen> {
   Timer? _timer;
   Duration _elapsed = Duration.zero;
+  bool _opening = false;
 
   @override
   void initState() {
     super.initState();
-
-    // Pulse animation for urgency
-    _pulseController = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 2),
-    )..repeat(reverse: true);
-
-    _pulseAnimation = Tween<double>(begin: 0.8, end: 1.0).animate(
-      CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
-    );
 
     // Elapsed time timer
     _elapsed = DateTime.now().difference(widget.request.createdAt);
@@ -58,7 +52,6 @@ class _EmergencyCardScreenState extends State<EmergencyCardScreen>
 
   @override
   void dispose() {
-    _pulseController.dispose();
     _timer?.cancel();
     super.dispose();
   }
@@ -75,25 +68,42 @@ class _EmergencyCardScreenState extends State<EmergencyCardScreen>
   @override
   Widget build(BuildContext context) {
     final request = widget.request;
-    final urgencyColor = switch (request.urgency) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isOpen =
+        request.status == RequestStatus.active ||
+        request.status == RequestStatus.escalating;
+    final canResume = JourneyScreen.canResume(widget.initialResponseStatus);
+    final urgencyAccent = switch (request.urgency) {
       Urgency.critical => AppColors.critical,
       Urgency.urgent => AppColors.urgent,
       Urgency.normal => AppColors.normal,
     };
+    final urgencyColor = AppStatusColors.foreground(scheme, urgencyAccent);
+    final infoColor = AppStatusColors.foreground(scheme, AppColors.normal);
 
     return Scaffold(
-      backgroundColor: urgencyColor.withValues(alpha: 0.05),
+      backgroundColor: Color.alphaBlend(
+        urgencyColor.withValues(alpha: 0.05),
+        theme.scaffoldBackgroundColor,
+      ),
       body: SafeArea(
-        child: SingleChildScrollView(
+        child: LifePulsePage(
+          maxWidth: 760,
           padding: const EdgeInsets.all(24),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const SizedBox(height: 16),
+              const LpHeader(
+                eyebrow: 'HOSPITAL REQUEST',
+                title: 'You could make a difference.',
+                subtitle:
+                    'Review the details. Your health and choice come first.',
+              ),
+              const SizedBox(height: 24),
 
               // Emergency header with pulse
-              ScaleTransition(
-                scale: _pulseAnimation,
+              LpEntrance(
                 child: Container(
                   padding: const EdgeInsets.all(20),
                   decoration: BoxDecoration(
@@ -119,8 +129,10 @@ class _EmergencyCardScreenState extends State<EmergencyCardScreen>
               const SizedBox(height: 24),
 
               // Blood group + urgency
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
+              Wrap(
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                runSpacing: 16,
                 children: [
                   BloodGroupBadge(
                     bloodGroup: request.bloodGroupLabel,
@@ -148,7 +160,7 @@ class _EmergencyCardScreenState extends State<EmergencyCardScreen>
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: Theme.of(context).colorScheme.surface,
                   borderRadius: BorderRadius.circular(12),
                   boxShadow: [
                     BoxShadow(
@@ -161,10 +173,7 @@ class _EmergencyCardScreenState extends State<EmergencyCardScreen>
                   children: [
                     Row(
                       children: [
-                        const Icon(
-                          Icons.local_hospital,
-                          color: AppColors.primary,
-                        ),
+                        Icon(Icons.local_hospital, color: scheme.primary),
                         const SizedBox(width: 12),
                         Expanded(
                           child: Text(
@@ -178,22 +187,26 @@ class _EmergencyCardScreenState extends State<EmergencyCardScreen>
                       ],
                     ),
                     const SizedBox(height: 8),
-                    Row(
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Icon(Icons.location_on, color: AppColors.textSecondary),
+                        Icon(Icons.location_on, color: scheme.onSurfaceVariant),
                         const SizedBox(width: 12),
                         Text(
-                          '${widget.distanceKm} km away',
+                          widget.distanceKm > 0
+                              ? '${widget.distanceKm} km away'
+                              : 'Distance unavailable',
                           style: TextStyle(
-                            color: AppColors.textSecondary,
+                            color: scheme.onSurfaceVariant,
                             fontSize: 15,
                           ),
                         ),
-                        const Spacer(),
                         Text(
                           'Posted ${_formatElapsed()}',
                           style: TextStyle(
-                            color: AppColors.textSecondary,
+                            color: scheme.onSurfaceVariant,
                             fontSize: 13,
                           ),
                         ),
@@ -211,7 +224,7 @@ class _EmergencyCardScreenState extends State<EmergencyCardScreen>
                   width: double.infinity,
                   padding: const EdgeInsets.all(20),
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: Theme.of(context).colorScheme.surface,
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
                       color: urgencyColor.withValues(alpha: 0.3),
@@ -250,7 +263,9 @@ class _EmergencyCardScreenState extends State<EmergencyCardScreen>
 
               // Action buttons
               ElevatedButton(
-                onPressed: () => _acceptRequest(context),
+                onPressed: _opening || (!isOpen && !canResume)
+                    ? null
+                    : _openDonorAction,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.eligible,
                   padding: const EdgeInsets.symmetric(vertical: 18),
@@ -258,9 +273,13 @@ class _EmergencyCardScreenState extends State<EmergencyCardScreen>
                     borderRadius: BorderRadius.circular(16),
                   ),
                 ),
-                child: const Text(
-                  'I Can Donate',
-                  style: TextStyle(
+                child: Text(
+                  _opening
+                      ? 'Checking request…'
+                      : canResume
+                      ? 'View Donation Journey'
+                      : 'I Can Donate',
+                  style: const TextStyle(
                     fontSize: 20,
                     fontWeight: FontWeight.bold,
                     color: Colors.white,
@@ -270,17 +289,17 @@ class _EmergencyCardScreenState extends State<EmergencyCardScreen>
               const SizedBox(height: 12),
 
               OutlinedButton(
-                onPressed: () => _showKnowSomeoneSheet(context),
+                onPressed: isOpen ? () => _showKnowSomeoneSheet(context) : null,
                 style: OutlinedButton.styleFrom(
                   padding: const EdgeInsets.symmetric(vertical: 16),
-                  side: const BorderSide(color: AppColors.normal),
+                  side: BorderSide(color: infoColor),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(16),
                   ),
                 ),
-                child: const Text(
+                child: Text(
                   'I Know Someone',
-                  style: TextStyle(fontSize: 16, color: AppColors.normal),
+                  style: TextStyle(fontSize: 16, color: infoColor),
                 ),
               ),
               const SizedBox(height: 16),
@@ -290,7 +309,7 @@ class _EmergencyCardScreenState extends State<EmergencyCardScreen>
                 onPressed: () => Navigator.pop(context),
                 child: Text(
                   'Not available right now',
-                  style: TextStyle(color: AppColors.textSecondary),
+                  style: TextStyle(color: scheme.onSurfaceVariant),
                 ),
               ),
               const SizedBox(height: 24),
@@ -301,164 +320,81 @@ class _EmergencyCardScreenState extends State<EmergencyCardScreen>
     );
   }
 
-  void _acceptRequest(BuildContext context) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => HealthCheckScreen(
-          request: widget.request,
-          hospitalName: widget.hospitalName,
-          distanceKm: widget.distanceKm,
-        ),
-      ),
-    );
-  }
-
-  void _showKnowSomeoneSheet(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (context) => _KnowSomeoneSheet(request: widget.request),
-    );
-  }
-}
-
-class _KnowSomeoneSheet extends StatefulWidget {
-  final BloodRequest request;
-
-  const _KnowSomeoneSheet({required this.request});
-
-  @override
-  State<_KnowSomeoneSheet> createState() => _KnowSomeoneSheetState();
-}
-
-class _KnowSomeoneSheetState extends State<_KnowSomeoneSheet> {
-  final _nameController = TextEditingController();
-  final _phoneController = TextEditingController();
-  final _formKey = GlobalKey<FormState>();
-
-  @override
-  void dispose() {
-    _nameController.dispose();
-    _phoneController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(
-        left: 24,
-        right: 24,
-        top: 24,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
-      ),
-      child: Form(
-        key: _formKey,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text(
-              'Refer a Donor',
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Know someone with ${widget.request.bloodGroupLabel}? Submit their details and the hospital will contact them directly.',
-              style: TextStyle(color: AppColors.textSecondary),
-            ),
-            const SizedBox(height: 20),
-
-            TextFormField(
-              controller: _nameController,
-              textCapitalization: TextCapitalization.words,
-              decoration: InputDecoration(
-                labelText: 'Their Name',
-                prefixIcon: const Icon(Icons.person),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-              validator: (value) {
-                if (value == null || value.trim().isEmpty) return 'Required';
-                return null;
-              },
-            ),
-            const SizedBox(height: 12),
-
-            TextFormField(
-              controller: _phoneController,
-              keyboardType: TextInputType.phone,
-              decoration: InputDecoration(
-                labelText: 'Their Phone',
-                prefixText: '+91 ',
-                prefixIcon: const Icon(Icons.phone),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-              validator: (value) {
-                if (value == null || value.isEmpty) return 'Required';
-                if (value.length < 10) return 'Enter valid phone';
-                return null;
-              },
-            ),
-            const SizedBox(height: 20),
-
-            ElevatedButton(
-              onPressed: _submit,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.normal,
-                padding: const EdgeInsets.symmetric(vertical: 16),
-              ),
-              child: const Text('Submit Lead'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _submit() async {
-    if (!_formKey.currentState!.validate()) return;
-
-    final donorProvider = context.read<DonorProvider>();
-    final journeyProvider = context.read<DonorJourneyProvider>();
-    final donorId = donorProvider.profile?.id;
-
-    if (donorId == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not identify current donor.')),
+  Future<void> _openDonorAction() async {
+    if (_opening) return;
+    final profile = context.read<DonorProvider?>()?.profile;
+    final provider = context.read<DonorJourneyProvider?>();
+    if (profile == null || provider == null) {
+      _showActionMessage(
+        'Your donor profile is unavailable. Please try again.',
       );
       return;
     }
-
-    final success = await journeyProvider.submitLead(
-      requestId: widget.request.id,
-      referredByDonorId: donorId,
-      name: _nameController.text.trim(),
-      phone: '+91${_phoneController.text.trim()}',
-    );
-
-    if (success && mounted) {
-      Navigator.pop(context);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Lead submitted! The hospital will contact them.'),
-          backgroundColor: AppColors.eligible,
-        ),
+    final request = widget.request;
+    setState(() => _opening = true);
+    try {
+      final journey = await provider.getJourney(
+        requestId: request.id,
+        donorId: profile.id,
       );
-    } else if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(journeyProvider.error ?? 'Failed to submit lead.'),
-          backgroundColor: AppColors.critical,
-        ),
+      if (!mounted ||
+          context.read<DonorProvider?>()?.profile?.id != profile.id) {
+        return;
+      }
+      if (journey == null) {
+        _showActionMessage('This request is no longer available to you.');
+        return;
+      }
+      final Widget screen;
+      if (JourneyScreen.canResume(journey.status)) {
+        screen = JourneyScreen(
+          request: request,
+          hospitalName: widget.hospitalName,
+        );
+      } else if (journey.status == DonorResponseStatus.notified &&
+          (journey.requestStatus == RequestStatus.active ||
+              journey.requestStatus == RequestStatus.escalating)) {
+        screen = journey.isCooldownOverride
+            ? CooldownOverrideScreen(
+                request: request,
+                hospitalName: widget.hospitalName,
+                distanceKm: widget.distanceKm,
+                cooldownDaysRemaining: 0,
+              )
+            : HealthCheckScreen(
+                request: request,
+                hospitalName: widget.hospitalName,
+                distanceKm: widget.distanceKm,
+              );
+      } else {
+        _showActionMessage('This request is no longer open for acceptance.');
+        return;
+      }
+      await Navigator.push<void>(
+        context,
+        MaterialPageRoute(builder: (_) => screen),
       );
+    } catch (_) {
+      if (mounted) {
+        _showActionMessage('Could not check your response. Please try again.');
+      }
+    } finally {
+      if (mounted) setState(() => _opening = false);
     }
+  }
+
+  void _showActionMessage(String text) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+
+  void _showKnowSomeoneSheet(BuildContext context) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => CommunitySosScreen(
+          request: widget.request,
+          hospitalName: widget.hospitalName,
+        ),
+      ),
+    );
   }
 }

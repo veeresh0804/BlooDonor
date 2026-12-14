@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../config/theme/app_theme.dart';
+import '../../../shared/widgets/lifepulse.dart';
 import '../../../shared/models/blood_request.dart';
 import '../logic/donor_provider.dart';
 import '../../donor_journey/logic/donor_journey_provider.dart';
@@ -32,42 +33,48 @@ class _CooldownOverrideScreenState extends State<CooldownOverrideScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final caution = AppStatusColors.foreground(scheme, AppColors.urgent);
     return Scaffold(
       appBar: AppBar(title: const Text('Emergency Override')),
-      body: SingleChildScrollView(
+      body: LifePulsePage(
+        maxWidth: 760,
         padding: const EdgeInsets.all(24),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            const LpHeader(
+              eyebrow: 'EXTRA CARE REQUIRED',
+              title: 'Pause. Review. Decide safely.',
+              subtitle:
+                  'A request does not remove your recovery needs. Contact the clinical team before proceeding.',
+            ),
+            const SizedBox(height: 24),
             // Warning header
             Container(
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
-                color: AppColors.urgent.withValues(alpha: 0.1),
+                color: caution.withValues(alpha: 0.1),
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: AppColors.urgent),
+                border: Border.all(color: caution),
               ),
               child: Column(
                 children: [
-                  const Icon(
-                    Icons.warning_amber,
-                    size: 64,
-                    color: AppColors.urgent,
-                  ),
+                  Icon(Icons.warning_amber, size: 64, color: caution),
                   const SizedBox(height: 16),
-                  const Text(
+                  Text(
                     'EMERGENCY OVERRIDE',
                     style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.bold,
-                      color: AppColors.urgent,
+                      color: caution,
                       letterSpacing: 2,
                     ),
                   ),
                   const SizedBox(height: 12),
                   Text(
                     'There are no available donors for ${widget.request.bloodGroupLabel} right now. '
-                    'You are currently in your cooldown period (${widget.cooldownDaysRemaining} days remaining).',
+                    '${widget.cooldownDaysRemaining > 0 ? 'You are currently in your cooldown period (${widget.cooldownDaysRemaining} days remaining).' : 'You are currently in your cooldown period.'}',
                     textAlign: TextAlign.center,
                     style: const TextStyle(height: 1.5),
                   ),
@@ -82,10 +89,10 @@ class _CooldownOverrideScreenState extends State<CooldownOverrideScreen> {
                 width: double.infinity,
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: Theme.of(context).colorScheme.surface,
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(
-                    color: AppColors.critical.withValues(alpha: 0.3),
+                    color: scheme.primary.withValues(alpha: 0.3),
                   ),
                 ),
                 child: Column(
@@ -93,17 +100,13 @@ class _CooldownOverrideScreenState extends State<CooldownOverrideScreen> {
                   children: [
                     Row(
                       children: [
-                        const Icon(
-                          Icons.favorite,
-                          color: AppColors.critical,
-                          size: 18,
-                        ),
+                        Icon(Icons.favorite, color: scheme.primary, size: 18),
                         const SizedBox(width: 8),
                         Text(
                           'Why we need you',
                           style: TextStyle(
                             fontWeight: FontWeight.bold,
-                            color: AppColors.critical,
+                            color: scheme.primary,
                           ),
                         ),
                       ],
@@ -133,7 +136,7 @@ class _CooldownOverrideScreenState extends State<CooldownOverrideScreen> {
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: Theme.of(context).colorScheme.surface,
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Column(
@@ -176,7 +179,7 @@ class _CooldownOverrideScreenState extends State<CooldownOverrideScreen> {
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: Theme.of(context).colorScheme.surface,
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Row(
@@ -186,7 +189,6 @@ class _CooldownOverrideScreenState extends State<CooldownOverrideScreen> {
                     value: _understandCooldown,
                     onChanged: (v) =>
                         setState(() => _understandCooldown = v ?? false),
-                    activeColor: AppColors.urgent,
                   ),
                   Expanded(
                     child: GestureDetector(
@@ -209,21 +211,14 @@ class _CooldownOverrideScreenState extends State<CooldownOverrideScreen> {
             ElevatedButton(
               onPressed: _canProceed ? _acceptOverride : null,
               style: ElevatedButton.styleFrom(
-                backgroundColor: _canProceed
-                    ? AppColors.urgent
-                    : AppColors.cooldown,
                 padding: const EdgeInsets.symmetric(vertical: 18),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(16),
                 ),
               ),
-              child: Text(
+              child: const Text(
                 'I Will Donate Despite Cooldown',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  color: _canProceed ? Colors.white : AppColors.textSecondary,
-                ),
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
               ),
             ),
             const SizedBox(height: 12),
@@ -232,7 +227,7 @@ class _CooldownOverrideScreenState extends State<CooldownOverrideScreen> {
               onPressed: () => Navigator.pop(context),
               child: Text(
                 'Not this time',
-                style: TextStyle(color: AppColors.textSecondary),
+                style: TextStyle(color: scheme.onSurfaceVariant),
               ),
             ),
           ],
@@ -302,34 +297,27 @@ class _FitnessButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    final scheme = Theme.of(context).colorScheme;
+    final foreground = isSelected
+        ? AppStatusColors.foreground(scheme, color)
+        : scheme.onSurfaceVariant;
+    return LpChoiceSurface(
+      selected: isSelected,
+      accent: color,
       onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: isSelected
-              ? color.withValues(alpha: 0.15)
-              : AppColors.background,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: isSelected ? color : Colors.grey.shade300),
-        ),
-        child: Column(
-          children: [
-            Icon(
-              icon,
-              color: isSelected ? color : AppColors.textSecondary,
-              size: 32,
+      child: Column(
+        children: [
+          Icon(icon, color: foreground, size: 32),
+          const SizedBox(height: 8),
+          Text(
+            label,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+              color: foreground,
             ),
-            const SizedBox(height: 8),
-            Text(
-              label,
-              style: TextStyle(
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                color: isSelected ? color : AppColors.textSecondary,
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

@@ -1,0 +1,15 @@
+{
+  "name": "bloodonor-backend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "backend:typecheck": "deno check supabase/functions/send-emergency-notification/index.ts supabase/functions/send-override-notification/index.ts supabase/functions/send-community-sos/index.ts supabase/functions/send-resolved-notification/index.ts supabase/functions/process-notification-outbox/index.ts supabase/functions/send-sms/index.ts supabase/functions/generate-certificate/index.ts",
+    "backend:test": "node --test supabase/functions/_shared/http.test.ts supabase/functions/_shared/notifications.test.ts supabase/tests/schema-baseline.test.mjs supabase/tests/firebase-messaging-sw.test.cjs",
+    "backend:baseline": "node supabase/tests/schema-baseline.mjs node_modules/@electric-sql/pglite/dist/index.js",
+    "backend:dbtest": "node supabase/tests/local-runner.mjs node_modules/@electric-sql/pglite/dist/index.js"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.5.16",
+    "deno": "2.9.6"
+  }
+}

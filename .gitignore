@@ -46,7 +46,16 @@ app.*.map.json
 
 # Environment secrets
 .env
+.env.*
+!.env.example
+
+# Node development dependencies and test output
+node_modules/
+*.tsbuildinfo
 
 # Agent and editor metadata
 .agents/
 .openclaude/
+
+# Supabase CLI local cache
+supabase/.temp/

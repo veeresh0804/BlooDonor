@@ -1,360 +1,267 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../../../config/theme/app_theme.dart';
-import '../../../shared/models/enums.dart';
+import '../../../shared/widgets/lifepulse.dart';
+import '../../../shared/widgets/live_workspace_connection.dart';
+import '../data/hospital_insights.dart';
 import '../logic/hospital_provider.dart';
 
-class HospitalAnalytics extends StatelessWidget {
+class HospitalAnalytics extends StatefulWidget {
   const HospitalAnalytics({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    final provider = context.watch<HospitalProvider>();
-    final requests = provider.requests;
-
-    final totalRequests = requests.length;
-    final fulfilled =
-        requests.where((r) => r.status == RequestStatus.fulfilled).length;
-    final cancelled =
-        requests.where((r) => r.status == RequestStatus.cancelled).length;
-    final active =
-        requests.where((r) => r.status == RequestStatus.active).length;
-    final fulfillmentRate =
-        totalRequests > 0 ? ((fulfilled / totalRequests) * 100).round() : 0;
-
-    // Blood group breakdown
-    final bloodGroupCounts = <String, int>{};
-    for (final r in requests) {
-      final label = r.bloodGroupLabel;
-      bloodGroupCounts[label] = (bloodGroupCounts[label] ?? 0) + 1;
-    }
-    final sortedBloodGroups = bloodGroupCounts.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
-
-    return Scaffold(
-      appBar: AppBar(title: const Text('Analytics')),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Performance Overview',
-              style: Theme.of(context)
-                  .textTheme
-                  .headlineSmall
-                  ?.copyWith(fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 20),
-
-            // Stats grid
-            Row(
-              children: [
-                Expanded(
-                  child: _AnalyticCard(
-                    label: 'Total Requests',
-                    value: '$totalRequests',
-                    icon: Icons.list_alt,
-                    color: AppColors.primary,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _AnalyticCard(
-                    label: 'Fulfilled',
-                    value: '$fulfilled',
-                    icon: Icons.check_circle,
-                    color: AppColors.eligible,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: _AnalyticCard(
-                    label: 'Active Now',
-                    value: '$active',
-                    icon: Icons.radar,
-                    color: AppColors.critical,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _AnalyticCard(
-                    label: 'Fulfillment Rate',
-                    value: '$fulfillmentRate%',
-                    icon: Icons.trending_up,
-                    color: AppColors.normal,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: _AnalyticCard(
-                    label: 'Cancelled',
-                    value: '$cancelled',
-                    icon: Icons.cancel,
-                    color: AppColors.cooldown,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                const Expanded(child: SizedBox()),
-              ],
-            ),
-            const SizedBox(height: 24),
-
-            // Blood group breakdown
-            Text(
-              'Blood Group Breakdown',
-              style: Theme.of(context)
-                  .textTheme
-                  .titleMedium
-                  ?.copyWith(fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 12),
-
-            if (sortedBloodGroups.isEmpty)
-              Container(
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Center(
-                  child: Column(
-                    children: [
-                      Icon(
-                        Icons.bar_chart,
-                        size: 48,
-                        color: AppColors.textSecondary,
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Blood group data will appear after your first requests.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: AppColors.textSecondary),
-                      ),
-                    ],
-                  ),
-                ),
-              )
-            else
-              ...sortedBloodGroups.map((entry) {
-                final percent = totalRequests > 0
-                    ? (entry.value / totalRequests * 100).round()
-                    : 0;
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: _BloodGroupBar(
-                    label: entry.key,
-                    count: entry.value,
-                    percent: percent,
-                    maxCount: sortedBloodGroups.first.value,
-                  ),
-                );
-              }),
-
-            const SizedBox(height: 24),
-
-            // Urgency breakdown
-            Text(
-              'Urgency Distribution',
-              style: Theme.of(context)
-                  .textTheme
-                  .titleMedium
-                  ?.copyWith(fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 12),
-            _UrgencyRow(
-              label: 'Critical',
-              count: requests
-                  .where((r) => r.urgency == Urgency.critical)
-                  .length,
-              color: AppColors.critical,
-            ),
-            _UrgencyRow(
-              label: 'Urgent',
-              count:
-                  requests.where((r) => r.urgency == Urgency.urgent).length,
-              color: AppColors.urgent,
-            ),
-            _UrgencyRow(
-              label: 'Normal',
-              count:
-                  requests.where((r) => r.urgency == Urgency.normal).length,
-              color: AppColors.normal,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  State<HospitalAnalytics> createState() => _HospitalAnalyticsState();
 }
 
-class _AnalyticCard extends StatelessWidget {
-  final String label;
-  final String value;
-  final IconData icon;
-  final Color color;
+class _HospitalAnalyticsState extends State<HospitalAnalytics> {
+  Future<HospitalInsights>? _insights;
+  String? _hospitalId;
+  int? _refreshRevision;
+  int _days = 30;
 
-  const _AnalyticCard({
-    required this.label,
-    required this.value,
-    required this.icon,
-    required this.color,
-  });
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final hospital = context.watch<HospitalProvider>();
+    final hospitalId = hospital.profile?.id;
+    final revision = LiveWorkspaceConnection.refreshRevisionOf(context);
+    if (_hospitalId == hospitalId && _refreshRevision == revision) return;
+    _hospitalId = hospitalId;
+    _refreshRevision = revision;
+    _insights = hospitalId == null ? null : hospital.getInsights(_days);
+  }
+
+  void _refresh(int days) {
+    final hospital = context.read<HospitalProvider>();
+    setState(() {
+      _days = days;
+      _insights = hospital.getInsights(days);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-          ),
-        ],
-      ),
+    return LifePulsePage(
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Icon(icon, color: color, size: 28),
-          const SizedBox(height: 8),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 24,
-              fontWeight: FontWeight.bold,
-              color: color,
-            ),
+          const LpHeader(
+            eyebrow: 'Hospital insights',
+            title: 'See the impact\nof your response.',
+            subtitle: 'Request counts and recorded units for your hospital.',
           ),
-          Text(
-            label,
-            style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
-            textAlign: TextAlign.center,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _BloodGroupBar extends StatelessWidget {
-  final String label;
-  final int count;
-  final int percent;
-  final int maxCount;
-
-  const _BloodGroupBar({
-    required this.label,
-    required this.count,
-    required this.percent,
-    required this.maxCount,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 50,
-            child: Text(
-              label,
-              style: const TextStyle(fontWeight: FontWeight.bold),
+          const SizedBox(height: 16),
+          if (_insights == null)
+            const LpEmptyState(
+              icon: Icons.local_hospital_outlined,
+              title: 'Hospital profile required',
+              message: 'Open a hospital profile to view request insights.',
+            )
+          else ...[
+            Wrap(
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                for (final days in const [30, 90, 365])
+                  ChoiceChip(
+                    label: Text('$days days'),
+                    selected: _days == days,
+                    onSelected: (selected) {
+                      if (selected && _days != days) _refresh(days);
+                    },
+                  ),
+                IconButton(
+                  tooltip: 'Refresh insights',
+                  onPressed: () => _refresh(_days),
+                  icon: const Icon(Icons.refresh),
+                ),
+              ],
             ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: maxCount > 0 ? count / maxCount : 0,
-                backgroundColor: AppColors.primary.withValues(alpha: 0.1),
-                color: AppColors.primary,
-                minHeight: 8,
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Text(
-            '$count ($percent%)',
-            style: TextStyle(
-              color: AppColors.textSecondary,
-              fontSize: 13,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _UrgencyRow extends StatelessWidget {
-  final String label;
-  final int count;
-  final Color color;
-
-  const _UrgencyRow({
-    required this.label,
-    required this.count,
-    required this.color,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: color.withValues(alpha: 0.2)),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 12,
-              height: 12,
-              decoration: BoxDecoration(
-                color: color,
-                shape: BoxShape.circle,
-              ),
-            ),
-            const SizedBox(width: 12),
-            Text(
-              label,
-              style: TextStyle(
-                fontWeight: FontWeight.w600,
-                color: color,
-              ),
-            ),
-            const Spacer(),
-            Text(
-              '$count',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-                color: color,
-              ),
+            const SizedBox(height: 16),
+            FutureBuilder<HospitalInsights>(
+              future: _insights,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState != ConnectionState.done) {
+                  return const LpSkeleton(height: 180);
+                }
+                final insights = snapshot.data;
+                if (insights == null) {
+                  return LpEmptyState(
+                    icon: Icons.sync_problem,
+                    title: 'Could not load insights',
+                    message:
+                        'Reload the report to see your hospital’s outcomes.',
+                    onRetry: () => _refresh(_days),
+                  );
+                }
+                return _InsightsReport(insights: insights);
+              },
             ),
           ],
-        ),
+        ],
       ),
     );
   }
+}
+
+class _InsightsReport extends StatelessWidget {
+  const _InsightsReport({required this.insights});
+  final HospitalInsights insights;
+
+  @override
+  Widget build(BuildContext context) {
+    final sorted = insights.groups.entries.toList()
+      ..sort((a, b) {
+        final count = b.value.compareTo(a.value);
+        return count == 0 ? a.key.compareTo(b.key) : count;
+      });
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        LayoutBuilder(
+          builder: (context, c) {
+            final width = c.maxWidth >= 760
+                ? (c.maxWidth - 48) / 4
+                : (c.maxWidth - 16) / 2;
+            return Wrap(
+              spacing: 16,
+              runSpacing: 16,
+              children: [
+                for (final metric in [
+                  (
+                    value: '${insights.total}',
+                    label: 'Total requests',
+                    icon: Icons.folder_outlined,
+                  ),
+                  (
+                    value: '${insights.fulfilled}',
+                    label: 'Fulfilled',
+                    icon: Icons.check_circle_outline,
+                  ),
+                  (
+                    value: '${insights.open}',
+                    label: 'Open requests',
+                    icon: Icons.radar,
+                  ),
+                  (
+                    value: '${insights.unitsRecorded}',
+                    label: 'Recorded units',
+                    icon: Icons.bloodtype_outlined,
+                  ),
+                ])
+                  SizedBox(
+                    width: width,
+                    child: LpMetric(
+                      value: metric.value,
+                      label: metric.label,
+                      icon: metric.icon,
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+        const LpSection(
+          title: 'Demand by blood group',
+          subtitle: 'Number of requests per recipient blood group.',
+        ),
+        if (sorted.isEmpty)
+          const LpEmptyState(
+            icon: Icons.bar_chart,
+            title: 'No requests in this period',
+            message: 'Choose a longer date range to see earlier requests.',
+          )
+        else
+          LpCard(
+            child: Column(
+              children: [
+                for (final group in sorted)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 48,
+                          child: Text(
+                            group.key,
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: LinearProgressIndicator(
+                              value: group.value / sorted.first.value,
+                              minHeight: 10,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 16),
+                        Text(
+                          '${group.value}',
+                          semanticsLabel: '${group.value} requests',
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        const LpSection(
+          title: 'Request outcomes',
+          subtitle: 'Includes requests that are still in progress.',
+        ),
+        LpCard(
+          child: Column(
+            children: [
+              _Outcome(
+                label: 'Fulfilled',
+                count: insights.fulfilled,
+                total: insights.total,
+              ),
+              _Outcome(
+                label: 'Open',
+                count: insights.open,
+                total: insights.total,
+              ),
+              _Outcome(
+                label: 'Cancelled',
+                count: insights.cancelled,
+                total: insights.total,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 32),
+      ],
+    );
+  }
+}
+
+class _Outcome extends StatelessWidget {
+  const _Outcome({
+    required this.label,
+    required this.count,
+    required this.total,
+  });
+  final String label;
+  final int count, total;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 12),
+    child: Row(
+      children: [
+        Expanded(child: Text(label)),
+        Text('$count', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(width: 16),
+        SizedBox(
+          width: 72,
+          child: Text(
+            total == 0 ? '—' : '${(count / total * 100).round()}%',
+            textAlign: TextAlign.end,
+          ),
+        ),
+      ],
+    ),
+  );
 }

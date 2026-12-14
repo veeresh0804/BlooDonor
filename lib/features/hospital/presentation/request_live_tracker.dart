@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import '../../../shared/widgets/lifepulse.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -7,6 +10,7 @@ import '../../../shared/models/enums.dart';
 import '../../../shared/widgets/blood_group_badge.dart';
 import '../logic/hospital_provider.dart';
 import 'confirm_donation_screen.dart';
+import 'hospital_push_summary.dart';
 import 'leads_screen.dart';
 
 class RequestLiveTracker extends StatefulWidget {
@@ -21,40 +25,135 @@ class RequestLiveTracker extends StatefulWidget {
 class _RequestLiveTrackerState extends State<RequestLiveTracker> {
   List<Map<String, dynamic>> _donorResponses = [];
   bool _isLoading = true;
-  RealtimeChannel? _channel;
+  String? _loadError;
+  String? _requestError;
+  bool _requestLoaded = false;
+  bool _isCancelling = false;
+  RealtimeChannel? _responseChannel;
+  RealtimeChannel? _requestChannel;
+  bool _responseLiveError = false;
+  bool _requestLiveError = false;
+  bool _disposed = false;
+  Timer? _refreshTimer;
+  int _refreshGeneration = 0;
+
+  /// Latest copy of the request. widget.request is a snapshot from when the
+  /// screen opened, so units_fulfilled / status would otherwise go stale.
+  late BloodRequest _request;
+
+  bool get _isOpen =>
+      _request.status == RequestStatus.active ||
+      _request.status == RequestStatus.escalating;
+
+  bool get _canUpdateRequest =>
+      _requestLoaded && _requestError == null && _isOpen && !_isCancelling;
+
+  String? get _liveError => _responseLiveError || _requestLiveError
+      ? 'Some live updates are unavailable. Pull down to refresh.'
+      : null;
 
   @override
   void initState() {
     super.initState();
-    _loadResponses();
+    _request = widget.request;
+    _refresh();
     _subscribeToUpdates();
   }
 
   @override
   void dispose() {
-    _channel?.unsubscribe();
+    _disposed = true;
+    _refreshTimer?.cancel();
+    for (final channel in [_responseChannel, _requestChannel]) {
+      if (channel != null) {
+        unawaited(Supabase.instance.client.removeChannel(channel));
+      }
+    }
     super.dispose();
   }
 
-  Future<void> _loadResponses() async {
+  Future<void> _refresh() async {
+    if (!mounted) return;
+    final generation = ++_refreshGeneration;
+    await Future.wait([_loadResponses(generation), _reloadRequest(generation)]);
+  }
+
+  Future<void> _reloadRequest(int generation) async {
+    try {
+      final row = await Supabase.instance.client
+          .from('blood_requests')
+          .select()
+          .eq('id', widget.request.id)
+          .maybeSingle();
+      if (!mounted || generation != _refreshGeneration) return;
+      if (row == null) {
+        setState(
+          () => _requestError = 'Request status is unavailable. Please retry.',
+        );
+        return;
+      }
+      setState(() {
+        _request = BloodRequest.fromJson(row);
+        _requestLoaded = true;
+        _requestError = null;
+      });
+    } catch (_) {
+      if (!mounted || generation != _refreshGeneration) return;
+      setState(
+        () => _requestError = 'Could not refresh request status. Please retry.',
+      );
+    }
+  }
+
+  Future<void> _loadResponses(int generation) async {
     try {
       final response = await Supabase.instance.client
           .from('donor_responses')
-          .select('*, donor_profiles(*)')
+          .select(
+            'id,donor_id,status,is_cooldown_override,accepted_at,arrived_at,created_at',
+          )
           .eq('request_id', widget.request.id)
           .order('created_at', ascending: true);
+      if (!mounted || generation != _refreshGeneration) return;
 
+      final summaries = List<Map<String, dynamic>>.from(
+        await Supabase.instance.client.rpc(
+              'get_hospital_donor_summaries',
+              params: {'p_request_id': widget.request.id},
+            )
+            as List,
+      );
+      final byDonor = {for (final row in summaries) row['donor_id']: row};
+      final projected = response
+          .map(
+            (row) => {
+              ...row,
+              'donor_profiles': {
+                'id': row['donor_id'],
+                ...?byDonor[row['donor_id']],
+              },
+            },
+          )
+          .toList();
+
+      if (!mounted || generation != _refreshGeneration) return;
       setState(() {
-        _donorResponses = List<Map<String, dynamic>>.from(response);
+        _loadError = null;
+        _donorResponses = projected;
         _isLoading = false;
       });
-    } catch (e) {
-      setState(() => _isLoading = false);
+    } catch (_) {
+      if (!mounted || generation != _refreshGeneration) return;
+      setState(() {
+        _isLoading = false;
+        _loadError = 'Could not refresh donor responses. Please retry.';
+      });
     }
   }
 
   void _subscribeToUpdates() {
-    _channel = Supabase.instance.client
+    final client = Supabase.instance.client;
+    _responseChannel = client
         .channel('request-${widget.request.id}')
         .onPostgresChanges(
           event: PostgresChangeEvent.all,
@@ -65,14 +164,57 @@ class _RequestLiveTrackerState extends State<RequestLiveTracker> {
             column: 'request_id',
             value: widget.request.id,
           ),
-          callback: (payload) => _loadResponses(),
+          // Any response change (incl. 'donated') can also change the request's
+          // units_fulfilled/status, so refresh both.
+          callback: (_) => _scheduleRefresh(),
         )
-        .subscribe();
+        .subscribe((status, _) => _connectionChanged(status, request: false));
+    _requestChannel = client
+        .channel(
+          'bloodonor-hospital-request:${widget.request.id}',
+          opts: const RealtimeChannelConfig(private: true),
+        )
+        .onBroadcast(
+          event: 'request_updated',
+          callback: (_) => _scheduleRefresh(),
+        )
+        .subscribe((status, _) => _connectionChanged(status, request: true));
+  }
+
+  void _connectionChanged(
+    RealtimeSubscribeStatus status, {
+    required bool request,
+  }) {
+    if (!mounted || _disposed) return;
+    final failed =
+        status == RealtimeSubscribeStatus.channelError ||
+        status == RealtimeSubscribeStatus.timedOut ||
+        status == RealtimeSubscribeStatus.closed;
+    if (status != RealtimeSubscribeStatus.subscribed && !failed) return;
+    if ((request ? _requestLiveError : _responseLiveError) != failed) {
+      setState(() {
+        if (request) {
+          _requestLiveError = failed;
+        } else {
+          _responseLiveError = failed;
+        }
+      });
+    }
+    if (!failed) _scheduleRefresh();
+  }
+
+  void _scheduleRefresh() {
+    if (!mounted || _disposed) return;
+    _refreshTimer ??= Timer(const Duration(milliseconds: 200), () {
+      _refreshTimer = null;
+      if (!_disposed) unawaited(_refresh());
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    final request = widget.request;
+    final request = _request;
+    final scheme = Theme.of(context).colorScheme;
     final urgencyColor = switch (request.urgency) {
       Urgency.critical => AppColors.critical,
       Urgency.urgent => AppColors.urgent,
@@ -85,10 +227,7 @@ class _RequestLiveTrackerState extends State<RequestLiveTracker> {
         actions: [
           PopupMenuButton<String>(
             onSelected: (value) {
-              if (value == 'fulfill') {
-                context.read<HospitalProvider>().fulfillRequest(request.id);
-                Navigator.pop(context);
-              } else if (value == 'cancel') {
+              if (value == 'cancel' && _canUpdateRequest) {
                 _showCancelDialog(context);
               } else if (value == 'leads') {
                 Navigator.push(
@@ -104,33 +243,47 @@ class _RequestLiveTrackerState extends State<RequestLiveTracker> {
             },
             itemBuilder: (context) => [
               const PopupMenuItem(value: 'leads', child: Text('View Leads')),
-              const PopupMenuDivider(),
-              const PopupMenuItem(
-                value: 'fulfill',
-                child: Text('Mark Fulfilled'),
-              ),
-              const PopupMenuItem(
-                value: 'cancel',
-                child: Text('Cancel Request'),
-              ),
+              if (_isOpen) ...[
+                const PopupMenuDivider(),
+                const PopupMenuItem(
+                  enabled: false,
+                  child: Text('Fulfilment is recorded automatically'),
+                ),
+                PopupMenuItem(
+                  value: 'cancel',
+                  enabled: _canUpdateRequest,
+                  child: const Text('Cancel Request'),
+                ),
+              ],
             ],
           ),
         ],
       ),
       body: RefreshIndicator(
-        onRefresh: _loadResponses,
+        onRefresh: _refresh,
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            const LpHeader(
+              eyebrow: 'Live coordination',
+              title: 'Follow every response.',
+              subtitle:
+                  'Donor progress updates as responses are recorded. Pull down to refresh.',
+            ),
+            if (_loadError != null ||
+                _requestError != null ||
+                _liveError != null)
+              LpEmptyState(
+                icon: Icons.sync_problem,
+                title: 'Updates unavailable',
+                message: _requestError ?? _loadError ?? _liveError!,
+                onRetry: _refresh,
+              ),
             // Request header
             Container(
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [urgencyColor, urgencyColor.withValues(alpha: 0.8)],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
+                color: urgencyColor,
                 borderRadius: BorderRadius.circular(16),
               ),
               child: Column(
@@ -138,31 +291,36 @@ class _RequestLiveTrackerState extends State<RequestLiveTracker> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      BloodGroupBadge(
-                        bloodGroup: request.bloodGroupLabel,
-                        size: 56,
+                      Hero(
+                        tag: 'request-blood-${request.id}',
+                        child: BloodGroupBadge(
+                          bloodGroup: request.bloodGroupLabel,
+                          size: 56,
+                        ),
                       ),
                       const SizedBox(width: 16),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '${request.units} unit${request.units > 1 ? 's' : ''} needed',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 20,
-                              fontWeight: FontWeight.bold,
+                      Flexible(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${request.units} unit${request.units > 1 ? 's' : ''} needed',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 20,
+                                fontWeight: FontWeight.bold,
+                              ),
                             ),
-                          ),
-                          Text(
-                            request.urgency.name.toUpperCase(),
-                            style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.8),
-                              fontSize: 13,
-                              letterSpacing: 1,
+                            Text(
+                              request.urgency.name.toUpperCase(),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13,
+                                letterSpacing: 1,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ],
                   ),
@@ -172,20 +330,28 @@ class _RequestLiveTrackerState extends State<RequestLiveTracker> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                     children: [
-                      _LiveStat(
-                        icon: Icons.people,
-                        label: 'Notified',
-                        value: '${request.donorsNotified}',
+                      Expanded(
+                        child: _LiveStat(
+                          icon: Icons.people,
+                          label: 'Matched',
+                          value: '${request.donorsNotified}',
+                        ),
                       ),
-                      _LiveStat(
-                        icon: Icons.check_circle,
-                        label: 'Responded',
-                        value: '${_donorResponses.length}',
+                      Expanded(
+                        child: _LiveStat(
+                          icon: Icons.check_circle,
+                          label: 'Responded',
+                          value: _isLoading || _loadError != null
+                              ? '—'
+                              : '${_donorResponses.where((r) => _respondedStatuses.contains(r['status'])).length}',
+                        ),
                       ),
-                      _LiveStat(
-                        icon: Icons.water_drop,
-                        label: 'Fulfilled',
-                        value: '${request.unitsFulfilled}/${request.units}',
+                      Expanded(
+                        child: _LiveStat(
+                          icon: Icons.water_drop,
+                          label: 'Fulfilled',
+                          value: '${request.unitsFulfilled}/${request.units}',
+                        ),
                       ),
                     ],
                   ),
@@ -194,10 +360,33 @@ class _RequestLiveTrackerState extends State<RequestLiveTracker> {
             ),
             const SizedBox(height: 20),
 
+            if (!_isOpen) ...[
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppColors.normal.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  'This request is ${request.status.name}.',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
+              const SizedBox(height: 20),
+            ],
+
             // Blood drop fill animation
             _BloodDropProgress(
               fulfilled: request.unitsFulfilled,
               total: request.units,
+            ),
+            const SizedBox(height: 20),
+            HospitalPushSummary(
+              key: ValueKey(request.id),
+              requestId: request.id,
+              refreshGeneration: _refreshGeneration,
             ),
             const SizedBox(height: 20),
 
@@ -207,7 +396,7 @@ class _RequestLiveTrackerState extends State<RequestLiveTracker> {
                 width: double.infinity,
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: scheme.surface,
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(
                     color: urgencyColor.withValues(alpha: 0.3),
@@ -218,13 +407,23 @@ class _RequestLiveTrackerState extends State<RequestLiveTracker> {
                   children: [
                     Row(
                       children: [
-                        Icon(Icons.favorite, color: urgencyColor, size: 18),
+                        Icon(
+                          Icons.favorite,
+                          color: AppStatusColors.foreground(
+                            scheme,
+                            urgencyColor,
+                          ),
+                          size: 18,
+                        ),
                         const SizedBox(width: 8),
                         Text(
                           "Patient's Story",
                           style: TextStyle(
                             fontWeight: FontWeight.bold,
-                            color: urgencyColor,
+                            color: AppStatusColors.foreground(
+                              scheme,
+                              urgencyColor,
+                            ),
                           ),
                         ),
                       ],
@@ -253,12 +452,12 @@ class _RequestLiveTrackerState extends State<RequestLiveTracker> {
             const SizedBox(height: 8),
 
             if (_isLoading)
-              const Center(child: CircularProgressIndicator())
-            else if (_donorResponses.isEmpty)
+              const LpSkeleton(height: 160)
+            else if (_donorResponses.isEmpty && _loadError == null)
               Container(
                 padding: const EdgeInsets.all(24),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: scheme.surface,
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Column(
@@ -266,18 +465,18 @@ class _RequestLiveTrackerState extends State<RequestLiveTracker> {
                     Icon(
                       Icons.hourglass_empty,
                       size: 48,
-                      color: AppColors.textSecondary,
+                      color: scheme.onSurfaceVariant,
                     ),
                     const SizedBox(height: 8),
                     Text(
                       'Waiting for donor responses...',
-                      style: TextStyle(color: AppColors.textSecondary),
+                      style: TextStyle(color: scheme.onSurfaceVariant),
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '${request.donorsNotified} donors have been notified',
+                      '${request.donorsNotified} donors matched',
                       style: TextStyle(
-                        color: AppColors.textSecondary,
+                        color: scheme.onSurfaceVariant,
                         fontSize: 13,
                       ),
                     ),
@@ -287,6 +486,7 @@ class _RequestLiveTrackerState extends State<RequestLiveTracker> {
             else
               ..._donorResponses.map(
                 (response) => _DonorResponseCard(
+                  canConfirm: _canUpdateRequest && _loadError == null,
                   response: response,
                   onConfirmDonation: () => _confirmDonation(response),
                 ),
@@ -297,10 +497,23 @@ class _RequestLiveTrackerState extends State<RequestLiveTracker> {
     );
   }
 
-  void _confirmDonation(Map<String, dynamic> response) {
+  Future<void> _confirmDonation(Map<String, dynamic> response) async {
+    if (!_canUpdateRequest || _loadError != null) return;
     final donorProfile = response['donor_profiles'];
     final donorId = donorProfile?['id'] as String?;
-    final donorName = donorProfile?['user_id'] as String? ?? 'Donor';
+    final bloodGroup = donorProfile?['blood_group'] as String?;
+    final rh = switch (donorProfile?['rh_factor']) {
+      'positive' => '+',
+      'negative' => '-',
+      _ => null,
+    };
+    // Donor identity is anonymous to the hospital here; show blood group, never a UUID.
+    final donorBloodGroup = bloodGroup != null && rh != null
+        ? '${bloodGroup.toUpperCase()}$rh'
+        : null;
+    final donorName = donorBloodGroup == null
+        ? 'Donor'
+        : '$donorBloodGroup donor';
 
     if (donorId == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -309,22 +522,24 @@ class _RequestLiveTrackerState extends State<RequestLiveTracker> {
       return;
     }
 
-    Navigator.push(
+    await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => ConfirmDonationScreen(
           donorId: donorId,
           donorName: donorName,
-          bloodGroup: widget.request.bloodGroupLabel,
+          bloodGroup: donorBloodGroup ?? 'Unavailable',
           requestId: widget.request.id,
         ),
       ),
     );
+    if (mounted) await _refresh();
   }
 
-  void _showCancelDialog(BuildContext context) {
+  Future<void> _showCancelDialog(BuildContext context) async {
+    if (!_canUpdateRequest) return;
     String? selectedReason;
-    showDialog(
+    final reason = await showDialog<String>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
@@ -361,14 +576,7 @@ class _RequestLiveTrackerState extends State<RequestLiveTracker> {
             ElevatedButton(
               onPressed: selectedReason == null
                   ? null
-                  : () {
-                      context.read<HospitalProvider>().cancelRequest(
-                        widget.request.id,
-                        selectedReason!,
-                      );
-                      Navigator.pop(context);
-                      Navigator.pop(context);
-                    },
+                  : () => Navigator.pop(context, selectedReason),
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.critical,
               ),
@@ -378,8 +586,38 @@ class _RequestLiveTrackerState extends State<RequestLiveTracker> {
         ),
       ),
     );
+    if (reason == null || !context.mounted || !_canUpdateRequest) return;
+    setState(() => _isCancelling = true);
+    final cancelled = await context.read<HospitalProvider>().cancelRequest(
+      widget.request.id,
+      reason,
+    );
+    if (!mounted) return;
+    await _refresh();
+    if (!context.mounted) return;
+    setState(() => _isCancelling = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          cancelled
+              ? 'Request cancelled.'
+              : 'Cancellation could not be confirmed. Refresh and try again.',
+        ),
+      ),
+    );
   }
 }
+
+const _respondedStatuses = {
+  'accepted',
+  'on_the_way',
+  'delayed',
+  'arrived',
+  'confirmed',
+  'donated',
+  'stepped_back',
+  'accident',
+};
 
 class _LiveStat extends StatelessWidget {
   final IconData icon;
@@ -396,10 +634,11 @@ class _LiveStat extends StatelessWidget {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        Icon(icon, color: Colors.white70, size: 20),
+        Icon(icon, color: Colors.white, size: 20),
         const SizedBox(height: 4),
         Text(
           value,
+          textAlign: TextAlign.center,
           style: const TextStyle(
             color: Colors.white,
             fontWeight: FontWeight.bold,
@@ -408,10 +647,8 @@ class _LiveStat extends StatelessWidget {
         ),
         Text(
           label,
-          style: TextStyle(
-            color: Colors.white.withValues(alpha: 0.7),
-            fontSize: 12,
-          ),
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: Colors.white, fontSize: 12),
         ),
       ],
     );
@@ -426,12 +663,14 @@ class _BloodDropProgress extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     final progress = total > 0 ? fulfilled / total : 0.0;
+    final success = AppStatusColors.foreground(scheme, AppColors.eligible);
 
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: scheme.surface,
         borderRadius: BorderRadius.circular(12),
         boxShadow: [
           BoxShadow(
@@ -444,17 +683,19 @@ class _BloodDropProgress extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Icon(Icons.water_drop, color: AppColors.critical),
+              Icon(Icons.water_drop, color: scheme.primary),
               const SizedBox(width: 8),
-              Text(
-                'Blood Collection Progress',
-                style: const TextStyle(fontWeight: FontWeight.w600),
+              const Expanded(
+                child: Text(
+                  'Blood collection progress',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
               ),
-              const Spacer(),
+              const SizedBox(width: 8),
               Text(
                 '$fulfilled / $total units',
                 style: TextStyle(
-                  color: AppColors.textSecondary,
+                  color: scheme.onSurfaceVariant,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -466,9 +707,9 @@ class _BloodDropProgress extends StatelessWidget {
             child: LinearProgressIndicator(
               value: progress,
               minHeight: 12,
-              backgroundColor: AppColors.critical.withValues(alpha: 0.15),
+              backgroundColor: scheme.primaryContainer,
               valueColor: AlwaysStoppedAnimation<Color>(
-                progress >= 1.0 ? AppColors.eligible : AppColors.critical,
+                progress >= 1.0 ? success : scheme.primary,
               ),
             ),
           ),
@@ -477,18 +718,11 @@ class _BloodDropProgress extends StatelessWidget {
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const Icon(
-                  Icons.check_circle,
-                  color: AppColors.eligible,
-                  size: 16,
-                ),
+                Icon(Icons.check_circle, color: success, size: 16),
                 const SizedBox(width: 4),
                 Text(
                   'Fully Fulfilled!',
-                  style: TextStyle(
-                    color: AppColors.eligible,
-                    fontWeight: FontWeight.bold,
-                  ),
+                  style: TextStyle(color: success, fontWeight: FontWeight.bold),
                 ),
               ],
             ),
@@ -502,8 +736,10 @@ class _BloodDropProgress extends StatelessWidget {
 class _DonorResponseCard extends StatelessWidget {
   final Map<String, dynamic> response;
   final VoidCallback onConfirmDonation;
+  final bool canConfirm;
 
   const _DonorResponseCard({
+    required this.canConfirm,
     required this.response,
     required this.onConfirmDonation,
   });
@@ -511,7 +747,11 @@ class _DonorResponseCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final status = response['status'] as String;
-    final statusColor = _statusColor(status);
+    final scheme = Theme.of(context).colorScheme;
+    final statusColor = AppStatusColors.foreground(
+      scheme,
+      _statusColor(status),
+    );
     final statusLabel = _statusLabel(status);
     final donor = response['donor_profiles'];
 
@@ -530,7 +770,7 @@ class _DonorResponseCard extends StatelessWidget {
         ),
         subtitle: Row(
           children: [
-            Text(statusLabel),
+            Flexible(child: Text(statusLabel)),
             if (response['is_cooldown_override'] == true) ...[
               const SizedBox(width: 8),
               Tooltip(
@@ -538,17 +778,18 @@ class _DonorResponseCard extends StatelessWidget {
                 child: Icon(
                   Icons.warning_amber_rounded,
                   size: 16,
-                  color: AppColors.urgent,
+                  color: AppStatusColors.foreground(scheme, AppColors.urgent),
                 ),
               ),
             ],
           ],
         ),
-        trailing: status == 'arrived' || status == 'confirmed'
+        trailing: canConfirm && (status == 'arrived' || status == 'confirmed')
             ? ElevatedButton(
                 onPressed: onConfirmDonation,
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.eligible,
+                  backgroundColor: scheme.secondary,
+                  foregroundColor: scheme.onSecondary,
                   padding: const EdgeInsets.symmetric(
                     horizontal: 12,
                     vertical: 8,
@@ -556,21 +797,7 @@ class _DonorResponseCard extends StatelessWidget {
                 ),
                 child: const Text('Confirm', style: TextStyle(fontSize: 12)),
               )
-            : Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: statusColor.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  statusLabel,
-                  style: TextStyle(
-                    color: statusColor,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
+            : null,
       ),
     );
   }
@@ -593,7 +820,7 @@ class _DonorResponseCard extends StatelessWidget {
 
   String _statusLabel(String status) {
     return switch (status) {
-      'notified' => 'Notified — waiting',
+      'notified' => 'Matched — waiting for response',
       'accepted' => 'Accepted',
       'on_the_way' => 'On the way',
       'delayed' => 'Delayed',

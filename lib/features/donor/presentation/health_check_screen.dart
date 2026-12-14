@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../config/theme/app_theme.dart';
+import '../../../shared/widgets/lifepulse.dart';
 import '../../../shared/models/blood_request.dart';
 import '../logic/donor_provider.dart';
 import '../../donor_journey/logic/donor_journey_provider.dart';
@@ -45,18 +46,25 @@ class _HealthCheckScreenState extends State<HealthCheckScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final success = AppStatusColors.foreground(scheme, AppColors.eligible);
+    final caution = AppStatusColors.foreground(scheme, AppColors.urgent);
     return Scaffold(
       appBar: AppBar(title: const Text('Health Check')),
-      body: SingleChildScrollView(
+      body: LifePulsePage(
+        maxWidth: 760,
         padding: const EdgeInsets.all(24),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Icon(
-              Icons.health_and_safety,
-              size: 64,
-              color: AppColors.eligible,
+            const LpHeader(
+              eyebrow: 'BEFORE YOU ACCEPT',
+              title: 'Your wellbeing comes first.',
+              subtitle:
+                  'This quick self-check is not medical clearance. The hospital team will assess donation eligibility.',
             ),
+            const SizedBox(height: 24),
+            Icon(Icons.health_and_safety, size: 64, color: success),
             const SizedBox(height: 16),
             Text(
               'Quick Health Check',
@@ -69,7 +77,7 @@ class _HealthCheckScreenState extends State<HealthCheckScreen> {
             Text(
               'Please answer honestly. Your health comes first.',
               textAlign: TextAlign.center,
-              style: TextStyle(color: AppColors.textSecondary),
+              style: TextStyle(color: scheme.onSurfaceVariant),
             ),
             const SizedBox(height: 32),
 
@@ -114,31 +122,27 @@ class _HealthCheckScreenState extends State<HealthCheckScreen> {
               Container(
                 padding: const EdgeInsets.all(24),
                 decoration: BoxDecoration(
-                  color: AppColors.eligible.withValues(alpha: 0.1),
+                  color: success.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: AppColors.eligible),
+                  border: Border.all(color: success),
                 ),
                 child: Column(
                   children: [
-                    const Icon(
-                      Icons.check_circle,
-                      size: 64,
-                      color: AppColors.eligible,
-                    ),
+                    Icon(Icons.check_circle, size: 64, color: success),
                     const SizedBox(height: 16),
-                    const Text(
+                    Text(
                       'Health Check Passed!',
                       style: TextStyle(
                         fontSize: 20,
                         fontWeight: FontWeight.bold,
-                        color: AppColors.eligible,
+                        color: success,
                       ),
                     ),
                     const SizedBox(height: 8),
                     Text(
                       'You are about to accept this emergency request.',
                       textAlign: TextAlign.center,
-                      style: TextStyle(color: AppColors.textSecondary),
+                      style: TextStyle(color: scheme.onSurfaceVariant),
                     ),
                     const SizedBox(height: 8),
                     Text(
@@ -158,17 +162,17 @@ class _HealthCheckScreenState extends State<HealthCheckScreen> {
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: AppColors.urgent.withValues(alpha: 0.1),
+                  color: caution.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.timer, color: AppColors.urgent),
+                    Icon(Icons.timer, color: caution),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Text(
                         'You will have 3 minutes to cancel after accepting if you change your mind.',
-                        style: TextStyle(color: AppColors.urgent),
+                        style: TextStyle(color: caution),
                       ),
                     ),
                   ],
@@ -179,7 +183,8 @@ class _HealthCheckScreenState extends State<HealthCheckScreen> {
               ElevatedButton(
                 onPressed: () => _confirmAcceptance(context),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.eligible,
+                  backgroundColor: scheme.secondary,
+                  foregroundColor: scheme.onSecondary,
                   padding: const EdgeInsets.symmetric(vertical: 18),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(16),
@@ -187,11 +192,7 @@ class _HealthCheckScreenState extends State<HealthCheckScreen> {
                 ),
                 child: const Text(
                   'I Accept — I Will Donate',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
-                  ),
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                 ),
               ),
               const SizedBox(height: 12),
@@ -205,25 +206,25 @@ class _HealthCheckScreenState extends State<HealthCheckScreen> {
               Container(
                 padding: const EdgeInsets.all(24),
                 decoration: BoxDecoration(
-                  color: AppColors.critical.withValues(alpha: 0.1),
+                  color: scheme.primary.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: AppColors.critical),
+                  border: Border.all(color: scheme.primary),
                 ),
                 child: Column(
                   children: [
-                    const Icon(
+                    Icon(
                       Icons.health_and_safety,
                       size: 64,
-                      color: AppColors.critical,
+                      color: scheme.primary,
                     ),
                     const SizedBox(height: 16),
-                    const Text(
+                    Text(
                       'We Recommend You Sit This One Out',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.bold,
-                        color: AppColors.critical,
+                        color: scheme.primary,
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -231,7 +232,7 @@ class _HealthCheckScreenState extends State<HealthCheckScreen> {
                       'Your health comes first. There will be other opportunities to save a life.',
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                        color: AppColors.textSecondary,
+                        color: scheme.onSurfaceVariant,
                         height: 1.5,
                       ),
                     ),
@@ -257,7 +258,7 @@ class _HealthCheckScreenState extends State<HealthCheckScreen> {
                 onPressed: () => Navigator.pop(context),
                 child: Text(
                   'Return to request',
-                  style: TextStyle(color: AppColors.textSecondary),
+                  style: TextStyle(color: scheme.onSurfaceVariant),
                 ),
               ),
             ],
@@ -267,14 +268,25 @@ class _HealthCheckScreenState extends State<HealthCheckScreen> {
     );
   }
 
-  void _confirmAcceptance(BuildContext context) {
+  void _confirmAcceptance(BuildContext context) async {
     final donorId = context.read<DonorProvider>().profile?.id;
     if (donorId == null) return;
 
-    context.read<DonorJourneyProvider>().acceptRequest(
+    final recorded = await context.read<DonorJourneyProvider>().acceptRequest(
       requestId: widget.request.id,
       donorId: donorId,
     );
+
+    if (!recorded && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not record your acceptance. Please try again.'),
+          backgroundColor: AppColors.critical,
+        ),
+      );
+      return;
+    }
+    if (!context.mounted) return;
 
     showDialog(
       context: context,
@@ -309,7 +321,7 @@ class _HealthQuestion extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: Theme.of(context).colorScheme.surface,
         borderRadius: BorderRadius.circular(12),
         boxShadow: [
           BoxShadow(
@@ -323,7 +335,7 @@ class _HealthQuestion extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(icon, color: AppColors.primary),
+              Icon(icon, color: Theme.of(context).colorScheme.primary),
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
@@ -379,24 +391,20 @@ class _AnswerButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    final scheme = Theme.of(context).colorScheme;
+    return LpChoiceSurface(
+      selected: isSelected,
+      accent: color,
       onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 12),
-        decoration: BoxDecoration(
-          color: isSelected
-              ? color.withValues(alpha: 0.15)
-              : AppColors.background,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: isSelected ? color : Colors.grey.shade300),
-        ),
-        child: Center(
-          child: Text(
-            label,
-            style: TextStyle(
-              color: isSelected ? color : AppColors.textSecondary,
-              fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-            ),
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Center(
+        child: Text(
+          label,
+          style: TextStyle(
+            color: isSelected
+                ? AppStatusColors.foreground(scheme, color)
+                : scheme.onSurfaceVariant,
+            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
           ),
         ),
       ),
@@ -472,10 +480,13 @@ class _AcceptanceConfirmationDialogState
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final success = AppStatusColors.foreground(scheme, AppColors.eligible);
+    final caution = AppStatusColors.foreground(scheme, AppColors.urgent);
     return AlertDialog(
       title: Row(
         children: [
-          const Icon(Icons.check_circle, color: AppColors.eligible),
+          Icon(Icons.check_circle, color: success),
           const SizedBox(width: 8),
           const Text('Request Accepted!'),
         ],
@@ -490,13 +501,13 @@ class _AcceptanceConfirmationDialogState
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: AppColors.urgent.withValues(alpha: 0.1),
+              color: caution.withValues(alpha: 0.1),
               borderRadius: BorderRadius.circular(8),
             ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const Icon(Icons.timer, color: AppColors.urgent),
+                Icon(Icons.timer, color: caution),
                 const SizedBox(width: 8),
                 Text(
                   'Cancel window: ${_formatTime()}',
@@ -511,7 +522,7 @@ class _AcceptanceConfirmationDialogState
           const SizedBox(height: 8),
           Text(
             'After this, your commitment is locked in.',
-            style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
+            style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
           ),
         ],
       ),
@@ -525,9 +536,9 @@ class _AcceptanceConfirmationDialogState
             );
             Navigator.of(context).popUntil((route) => route.isFirst);
           },
-          child: const Text(
+          child: Text(
             'I Accepted by Mistake',
-            style: TextStyle(color: AppColors.critical),
+            style: TextStyle(color: scheme.primary),
           ),
         ),
         ElevatedButton(
@@ -535,7 +546,10 @@ class _AcceptanceConfirmationDialogState
             _timer?.cancel();
             _navigateToJourney();
           },
-          style: ElevatedButton.styleFrom(backgroundColor: AppColors.eligible),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: scheme.secondary,
+            foregroundColor: scheme.onSecondary,
+          ),
           child: const Text('Confirm — On My Way'),
         ),
       ],

@@ -1,0 +1,11 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { requireService, uuid } from "./http.ts";
+const original = globalThis.Deno;
+globalThis.Deno = { env: { get: (name) => name === "SUPABASE_SERVICE_ROLE_KEY" ? "server-test-key" : undefined } };
+test.after(() => { globalThis.Deno = original; });
+test("anonymous caller cannot invoke notifications", () => assert.equal(requireService(new Request("https://test", { method: "POST" })).status, 401));
+test("user JWT cannot invoke privileged notifications", () => assert.equal(requireService(new Request("https://test", { method: "POST", headers: { Authorization: "Bearer user-jwt" } })).status, 401));
+test("server trigger credentials accepted", () => assert.equal(requireService(new Request("https://test", { method: "POST", headers: { Authorization: "Bearer server-test-key" } })), null));
+test("GET rejected even with credentials", () => assert.equal(requireService(new Request("https://test", { headers: { Authorization: "Bearer server-test-key" } })).status, 405));
+test("UUID rejects arbitrary objects and malformed identifiers", () => { assert.equal(uuid({}),false); assert.equal(uuid("not-an-id"),false); assert.equal(uuid("00000000-0000-4000-8000-000000000001"),true); });

@@ -1,3 +1,4 @@
+import '../../../shared/widgets/lifepulse.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../config/theme/app_theme.dart';
@@ -5,6 +6,7 @@ import '../../../config/constants/app_constants.dart';
 import '../../../shared/models/enums.dart';
 import '../../../shared/widgets/loading_overlay.dart';
 import '../logic/hospital_provider.dart';
+import 'hospital_profile_setup.dart';
 
 class CreateRequestScreen extends StatefulWidget {
   const CreateRequestScreen({super.key});
@@ -51,7 +53,9 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
     if (success && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Blood request created! Donors will be notified.'),
+          content: Text(
+            'Request saved. Follow donor responses in your tracker.',
+          ),
           backgroundColor: AppColors.eligible,
         ),
       );
@@ -62,18 +66,55 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<HospitalProvider>();
+    final scheme = Theme.of(context).colorScheme;
+    final hospital = provider.profile;
+    final latitude = hospital?.lat;
+    final longitude = hospital?.lng;
+    final locationReady =
+        hospital?.matchingLocationConfirmed == true &&
+        latitude != null &&
+        longitude != null &&
+        latitude.isFinite &&
+        longitude.isFinite &&
+        latitude.abs() <= 90 &&
+        longitude.abs() <= 180;
 
     return LoadingOverlay(
       isLoading: provider.isLoading,
       child: Scaffold(
         appBar: AppBar(title: const Text('New Blood Request')),
-        body: SingleChildScrollView(
+        body: LifePulsePage(
+          maxWidth: 760,
           padding: const EdgeInsets.all(24),
           child: Form(
             key: _formKey,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                const LpHeader(
+                  eyebrow: 'Request composer',
+                  title: 'Bring the right donors closer.',
+                  subtitle:
+                      'Choose the recipient blood group and urgency. Notifications are sent only after the server accepts your request.',
+                ),
+                if (hospital != null && !locationReady) ...[
+                  const LpSection(
+                    title: 'Set your hospital location first',
+                    subtitle:
+                        'Donor matching uses the coordinates saved on your hospital profile.',
+                  ),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.edit_location_alt_outlined),
+                    label: const Text('Add hospital location'),
+                    onPressed: () => Navigator.of(context).push<void>(
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            HospitalProfileSetup(initialProfile: hospital),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                ],
                 // Blood group selection
                 Text(
                   'Blood Group Needed',
@@ -99,11 +140,11 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
                           });
                         }
                       },
-                      selectedColor: AppColors.primary.withValues(alpha: 0.2),
+                      selectedColor: scheme.primaryContainer,
                       labelStyle: TextStyle(
                         color: isSelected
-                            ? AppColors.primary
-                            : AppColors.textPrimary,
+                            ? scheme.onPrimaryContainer
+                            : scheme.onSurface,
                         fontWeight: isSelected
                             ? FontWeight.bold
                             : FontWeight.normal,
@@ -147,7 +188,9 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
                   validator: (value) {
                     if (value == null || value.isEmpty) return 'Required';
                     final n = int.tryParse(value);
-                    if (n == null || n < 1) return 'Enter a valid number';
+                    if (n == null || n < 1 || n > 100) {
+                      return 'Enter 1 to 100 units';
+                    }
                     return null;
                   },
                 ),
@@ -188,16 +231,16 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
 
                 // Patient story
                 Text(
-                  "Patient's Story (optional but powerful)",
+                  "Patient context (optional)",
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.bold,
                   ),
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'This is what donors will read. A human story moves people to act.',
+                  'Share only consented, essential context. Do not include patient names or contact details.',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: AppColors.textSecondary,
+                    color: scheme.onSurfaceVariant,
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -233,19 +276,21 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
                     padding: const EdgeInsets.only(bottom: 8),
                     child: Text(
                       provider.error!,
-                      style: const TextStyle(color: AppColors.critical),
+                      style: TextStyle(color: scheme.error),
                     ),
                   ),
 
                 const SizedBox(height: 24),
 
                 ElevatedButton(
-                  onPressed: provider.isLoading ? null : _submit,
+                  onPressed: provider.isLoading || !locationReady
+                      ? null
+                      : _submit,
                   style: ElevatedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(vertical: 16),
                   ),
                   child: const Text(
-                    'Send Emergency Alert',
+                    'Create blood request',
                     style: TextStyle(fontSize: 16),
                   ),
                 ),
