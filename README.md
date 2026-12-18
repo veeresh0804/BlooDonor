@@ -1,56 +1,79 @@
 # BlooDonor
-Emergency blood-donation coordination with Flutter and **Supabase only**: Auth, PostgreSQL/RLS, Realtime and Edge Functions. Firebase Cloud Messaging supplies push transport. **LifePulse — Crimson & Ivory** is the visual design system; the product remains BlooDonor.
 
-The local Convex prototype/database cache, Clerk setup and dependencies were removed at the owner's request. No hosted database was deleted or reset. Supabase integration remains active. See the [Supabase feature migration inventory](supabase/feature-migrations/README.md) and [LifePulse design system](docs/design/design-system.md).
+A Flutter app for coordinating blood requests between hospitals and donors. Supabase provides authentication, PostgreSQL with row-level security, Realtime and Edge Functions. Firebase Cloud Messaging is used for push transport. The UI uses the LifePulse Crimson & Ivory design system.
 
-## Local setup
-Tested with Flutter3.47.9, Dart3.13.7, Node26.13.0. npm development dependencies are pinned; no alternative database runtime is shipped with the app.
-1. For a connected build, pass `--dart-define=SUPABASE_URL=<project-url>` and `--dart-define=SUPABASE_PUBLISHABLE_KEY=<public-key>` to `flutter run` or `flutter build`. Legacy public `anon` JWTs are supported. `.env` is no longer an application asset. Supply only public values to client builds.
-2. Run flutter pub get.
-3. Use an explicitly selected disposable Supabase development database to validate 001–017 and both timestamped 19 November follow-ups in order (19 files). Do not reset or apply them to a hosted project without reviewed authorization.
-4. Run the app with `flutter run`. Without client configuration it opens the demo preview.
-5. Android push needs Firebase configuration. iOS requires APNs and signing. Browser push uses public Firebase build settings and user opt-in. [Platform and rollout requirements](supabase/feature-migrations/README.md)
+## Features
 
-## Verification
-### Temporary local phone login
-For local review while SMS authentication is unavailable, run:
-```sh
-flutter run -d chrome --web-port 5173 --web-hostname 127.0.0.1 --dart-define=TEMPORARY_PHONE_LOGIN=true
-```
-Enter a 10-digit mobile number, choose Donor or Hospital, then enter its first six national digits. Example: `1234567890` uses `123456`; `+91` is excluded. No SMS is sent. The resulting session is an in-memory demo with no Supabase session, real profile access or backend writes. Returning from the demo clears its session and code. The switch requires debug mode, is off by default and is ignored in profile/release builds. Remove the flag to restore the preserved real Supabase login and registration screens.
-After login, use Overview, Requests, Journey/Insights, Features and Profile. The Features tab opens all role-specific preview tools. Sample requests/referrals and profile/preferences edits stay local and reset on exit. Certificate export, real donation confirmation and provider delivery remain unavailable. See [portal visibility fix](docs/design/portal-visibility-fix.md).
+- Donor profiles, availability, eligibility, matching and donation journeys
+- Hospital requests, donor responses, cancellation, confirmation and insights
+- Community SOS, referrals and organization review workflows
+- Donation records, certificates, emergency contacts and optional family SMS
+- Notification preferences and browser/mobile push integrations
+
+Some features require the staged database changes and provider configuration described below. The repository does not establish that a hosted environment is ready for use.
+
+## Run locally
+
+Install Flutter and the Dart SDK bundled with it. For backend tooling, install Node.js with native TypeScript support and npm.
 
 ```sh
 flutter pub get
-dart format .
+flutter run
+```
+
+Without Supabase configuration, the app opens a local demo. Demo data and edits are in memory and do not create accounts or write to Supabase.
+
+For a connected development build, supply your project's **public** URL and publishable key:
+
+```sh
+flutter run -d chrome --dart-define=SUPABASE_URL=https://your-project.supabase.co --dart-define=SUPABASE_PUBLISHABLE_KEY=your-publishable-key
+```
+
+The legacy `SUPABASE_ANON_KEY` is also supported. The app does not read `.env` automatically. Never pass service-role keys, provider secrets or signing credentials to Flutter.
+
+### Optional local phone preview
+
+For a debug-only UI preview, run:
+
+```sh
+flutter run -d chrome --dart-define=TEMPORARY_PHONE_LOGIN=true
+```
+
+Enter a 10-digit number and its first six national digits as the preview code. No SMS is sent and no Supabase session is created. This flag is disabled in profile and release builds. Omit it to use the normal login flow.
+
+## Backend and rollout
+
+The reference SQL chain lives in `supabase/migrations/`. Additional feature SQL is staged separately in `supabase/feature-migrations/`; it is not automatically applied by running the app. Review the [feature migration inventory and prerequisites](supabase/feature-migrations/README.md) before any rollout. Validate the baseline, migration order and data constraints in a disposable Supabase environment first. Hosted changes require separate review and authorization.
+
+Edge Functions and database jobs require server-side configuration. Push delivery defaults off; enabling it requires the worker, scheduling and provider credentials. Organization reviewers must be provisioned by a trusted operator. Family SMS requires consent and separate provider configuration. See the inventory for details and limitations.
+
+### Push and platform setup
+
+- Android and iOS push require Firebase configuration; iOS also requires APNs and signing.
+- Browser push requires a secure context, supported browser APIs and user opt-in. Supply the public `FIREBASE_WEB_API_KEY`, `FIREBASE_WEB_PROJECT_ID`, `FIREBASE_WEB_MESSAGING_SENDER_ID`, `FIREBASE_WEB_APP_ID` and `FIREBASE_WEB_VAPID_PUBLIC_KEY` as Dart defines.
+- Windows supports the desktop portal; use a supported browser for push.
+- Keep release signing material outside Git. Android reads `BLOODONOR_ANDROID_KEYSTORE`, `BLOODONOR_ANDROID_KEYSTORE_PASSWORD`, `BLOODONOR_ANDROID_KEY_ALIAS` and `BLOODONOR_ANDROID_KEY_PASSWORD` from the build environment. Configure the iOS signing team and provisioning profile in Xcode.
+
+## Checks
+
+```sh
 flutter analyze
 flutter test
 npm ci --ignore-scripts
 npm run backend:typecheck
 npm run backend:test
-npm run backend:dbtest
-npm run backend:baseline
 ```
-Deno checks the Edge entrypoints, including the outbox worker. Node tests mock delivery. The `backend:dbtest` command uses disposable in-memory PGlite PostgreSQL for core SQL/RLS assertions, with stubs for unavailable Auth, Vault, HTTP, and extension behavior. This does not certify hosted database behavior.
-`backend:baseline` generates modeled schema metadata and a migration hash manifest. It does not connect to Supabase or repair migration history; a separately captured read-only hosted export is needed for comparison.
-For real hosted comparisons, keep both the export and `--out` comparison directory private/outside Git: defaults/policy metadata can contain sensitive literals. Repo baseline outputs are local modeled data only.
 
-## Integrated security contracts
-The staged Flutter client uses the per-installation notification RPCs in the feature migrations. Community referrals use `get_community_sos` and `submit_community_lead` with minimal projections, consent, and server-derived ownership. The hospital tracker reads `get_hospital_donor_summaries`. [Feature migration order and rollout requirements](supabase/feature-migrations/README.md)
+`npm run backend:dbtest` runs local PGlite SQL checks with substitutes for some Supabase services and extensions. It does not certify PostgreSQL 17 or hosted behavior. `npm run backend:baseline` generates modeled local schema metadata; it does not connect to or repair a hosted database. Keep any hosted exports and comparisons outside Git.
 
-Database triggers require pg_net and Vault secrets SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY. Notification Edge functions require the matching server credential and FCM_SERVICE_ACCOUNT_JSON. Keep gateway JWT settings consistent and server keys outside Flutter. These settings were not remotely changed.
-The outbox worker defaults to delivery off. Only the exact server setting `NOTIFICATIONS_ENABLED=true` permits delivery after service authentication. Deploying source and enabling real delivery are separate authorized actions.
-This is not an instant global kill switch: secret/redeployment propagation can lag for existing isolates, and in-flight sends cannot be cancelled.
+## Design
 
-Family SMS requires a consented emergency contact and configured provider. Certificate export requires the staged private Storage bucket and the matching Edge handler.
+[LifePulse design system](docs/design/design-system.md) · [Screen coverage](docs/design/screen-coverage.md) · [UI report](docs/design/ui-redesign-report.md) · [Preview images](docs/design/previews/)
 
-## Design and readiness
-[LifePulse system](docs/design/design-system.md), [screen coverage](docs/design/screen-coverage.md), [actual fixture previews](docs/design/previews), and [the UI redesign report](docs/design/ui-redesign-report.md).
+## Repository layout
 
-The Appearance menu offers Light, Dark, and Use device setting. Light is the initial default, and the selected appearance is stored on the device. Live donor and hospital workspaces show connection status and refresh server reads on recovery. Database, provider, and release readiness require separate environment verification.
-
-## Native release configuration
-
-- **Android.** Release builds read `BLOODONOR_ANDROID_KEYSTORE`, `BLOODONOR_ANDROID_KEYSTORE_PASSWORD`, `BLOODONOR_ANDROID_KEY_ALIAS`, and `BLOODONOR_ANDROID_KEY_PASSWORD` from the build environment. Keep the keystore and passwords outside the repository. [Android signing documentation](https://developer.android.com/studio/publish/app-signing)
-- **iOS.** On a Mac, configure the signing team, provisioning profile, Firebase app, and APNs key for the Runner target. To opt in to the checked-in push entitlement, set `BLOODONOR_APNS_ENTITLEMENTS = Runner/PushNotifications.entitlements` in the ignored `ios/Flutter/BlooDonor.local.xcconfig`. Debug defaults to the development APNs environment and release defaults to production. Use `BLOODONOR_APNS_ENVIRONMENT` to match the provisioning profile if needed. [Firebase APNs setup](https://firebase.google.com/docs/cloud-messaging/flutter/get-started)
-- **Windows.** The Flutter runner builds `bloodonor.exe` with the Visual Studio C++ desktop toolchain and Flutter-generated plugin files. The app supports a connected portal and manual coordinate entry. Use a supported browser for desktop push. [Flutter Windows setup](https://docs.flutter.dev/platform-integration/windows/setup)
+- `lib/` — Flutter app, feature screens and data services
+- `supabase/migrations/` — reference database migrations
+- `supabase/feature-migrations/` — staged feature SQL and rollout notes
+- `supabase/functions/` — Edge Function source
+- `test/` and `supabase/tests/` — local regression checks
